@@ -34,7 +34,7 @@ function fakeTimers(ms = 70) {
 
 /**
  * @param {Record<string, string>} attrs
- * @param {{schedules?: Record<string, any>, runs?: Record<string, any>, files?: Record<string, any>, stall?: string[], fail?: Record<string, number>, noAbortTimeout?: boolean}} opt
+ * @param {{schedules?: Record<string, any>, runs?: Record<string, any>, files?: Record<string, any>, stall?: string[], fail?: Record<string, number>, noAbortTimeout?: boolean, noSubtle?: boolean}} opt
  */
 function load(attrs, opt = {}) {
   /** @type {string[]} */ const calls = [];
@@ -79,7 +79,8 @@ function load(attrs, opt = {}) {
   const timers = fakeTimers();
   // AbortSignal as in a browser whose AbortSignal has no timeout method; the deadline is a plain timer.
   const AbortSignalNoTimeout = opt.noAbortTimeout ? { timeout: undefined } : undefined;
-  const ctx = vm.createContext({ document, fetch, crypto: globalThis.crypto, TextDecoder, AbortController, AbortSignal: AbortSignalNoTimeout,
+  // noSubtle: a page on plain HTTP (not a secure context) has crypto but no crypto.subtle.
+  const ctx = vm.createContext({ document, fetch, crypto: opt.noSubtle ? { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) } : globalThis.crypto, TextDecoder, AbortController, AbortSignal: AbortSignalNoTimeout,
     setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, console });
   vm.runInContext(SRC, ctx);
   return { api: /** @type {any} */ (ctx).hidelists, calls, timers };
@@ -377,4 +378,89 @@ test("cadence: weekly cron schedules and anything else are said as they are", ()
   assert.equal(p.cadence({ cron: "0 9 * * fri", tz: "UTC" }), "every Friday at 09:00 UTC");
   assert.equal(p.cadence({ cron: "0 10 1 * *", tz: "Europe/Paris" }), "on the schedule 0 10 1 * * (Europe/Paris)");
   assert.equal(p.cadence({ every: "P1W" }), "on the schedule P1W");
+});
+
+// ---- review round 3: malformed entries, no SHA-256 (HTTP embeds), the page's own deadlines ----
+test("a block with any malformed entry is invalid and does not displace a valid run (review: entries [null])", async () => {
+  const sources = [{ kind: "sidenotes", chain: 1, contract: C, checked: 100 }];
+  for (const bad of [null, 7, "x", [], {}, { ref: ref("88"), action: "keep", reason: "spam" }, { ref: ref("88"), action: "hide", reason: "rude" },
+    { ref: ref("88"), action: "hide" }, { ref: "eip155:1:" + C + "/12", action: "hide", reason: "spam" }, { ref: 5, action: "hide", reason: "spam" }]) {
+    const fx = beat(8, (seq, j) => seq === 1 ? run(j, 100, [["11", "spam"]])
+      : run(j, 100, [], { hidelists: 1, name: "n", sources, entries: seq === 8 ? [bad] : [] }));
+    const { api } = load({ "data-lists": ID }, fx);
+    const l = await api.heartbeat(ID);
+    assert.equal(l.runs[0].status, "invalid", JSON.stringify(bad));
+    assert.deepEqual(plain(l.used), [7, 6, 5, 4, 3, 2, 1].map(job), JSON.stringify(bad));
+    assert.deepEqual(plain(await api.check(ref("11"), FIX.schedule.owner, 100)), { action: "hide", reason: "spam" }, JSON.stringify(bad));
+  }
+  // an empty entries array stays valid, and both documented ref forms are accepted
+  const ok = beat(1, (_s, j) => run(j, 1, [], { hidelists: 1, name: "n", sources, entries: [
+    { ref: ref("11").toUpperCase().replace("EIP155", "eip155"), action: "hide", reason: "spam" },
+    { ref: "eip155:1:tx:0x" + "ab".repeat(32) + "#3", action: "hide", reason: "scam" }] }));
+  assert.equal((await load({ "data-lists": ID }, ok).api.heartbeat(ID)).runs[0].status, "valid");
+  const empty = beat(1, (_s, j) => run(j, 1, [], { hidelists: 1, name: "n", sources, entries: [] }));
+  assert.equal((await load({ "data-lists": ID }, empty).api.heartbeat(ID)).runs[0].status, "valid");
+});
+
+test("list files keep the looser reading: a malformed entry is dropped, the file still counts", async () => {
+  const file = { hidelists: 1, name: "f", sources: [], entries: [null, { ref: ref("11"), action: "hide", reason: "spam" }] };
+  const { api } = load({ "data-lists": "f.json", "data-fallback": "hold" }, { files: { "f.json": file } });
+  assert.deepEqual(plain(await api.check(ref("11"), STRANGER, 1)), { action: "hide", reason: "spam" });
+  assert.deepEqual(plain(await api.check(ref("44"), STRANGER, 1)), { action: "show", reason: "" });
+});
+
+test("without crypto.subtle (an HTTP embed) a heartbeat list is unreadable, not empty: hold holds, show skips", async () => {
+  const hold = load({ "data-lists": ID, "data-fallback": "hold" }, { noSubtle: true });
+  const a = await hold.api.check(ref("11"), FIX.schedule.owner, 100);
+  assert.deepEqual(plain(a), { action: "hide", reason: "list unreadable" });
+  assert.equal(hold.api.line([a]), "Notes are held because a list could not be read. Reload to try again.");
+  assert.equal(hold.calls.filter((u) => u.includes("/files/")).length, 0, "no report body is fetched");
+  await assert.rejects(hold.api.heartbeat(ID), /sha-256 unavailable/);
+  const show = load({ "data-lists": `lists/example.json, ${ID}` }, { noSubtle: true });
+  assert.deepEqual(plain(await show.api.check(ref("44"), STRANGER, 1)), { action: "show", reason: "" });
+  assert.deepEqual(plain(await show.api.check(EXAMPLE.entries[0].ref, STRANGER, 1)), { action: "hide", reason: "spam" }, "file lists need no sha-256");
+  assert.equal(show.api.line([]), "list skipped: " + ID);
+});
+
+test("the page's timed(): a plain timer bounds a stalled read without AbortSignal.timeout", async () => {
+  /** @type {number[]} */ const asked = [];
+  let aborted = false;
+  const ctx = vm.createContext({ document: { getElementById: () => null }, console, AbortController,
+    AbortSignal: { timeout: undefined },
+    setTimeout: (/** @type {() => void} */ f, /** @type {number} */ ms) => { asked.push(ms); return setTimeout(f, 20); }, clearTimeout,
+    fetch: (/** @type {string} */ _u, /** @type {any} */ init) => new Promise(() => { init.signal.addEventListener("abort", () => { aborted = true; }); }) });
+  vm.runInContext(APP, ctx);
+  await assert.rejects(/** @type {any} */ (ctx).hidelistsPage.timed("https://api.imd.fun/schedules?limit=100", {}, 15000), /timeout/);
+  assert.deepEqual(asked, [15000]);
+  assert.ok(aborted, "the stalled request is cancelled");
+  const ok = vm.createContext({ document: { getElementById: () => null }, console, setTimeout, clearTimeout,
+    fetch: () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ schedules: [] }) }) });
+  vm.runInContext(APP, ok);
+  assert.deepEqual(plain(await /** @type {any} */ (ok).hidelistsPage.timed("u", {}, 15000)), { schedules: [] }, "works with no AbortController at all");
+});
+
+test("the working example reads its RPCs without AbortSignal.timeout, and a stalled RPC gives way to the next at 12 s", async () => {
+  const html = readFileSync(new URL("../dist/index.html", import.meta.url), "utf8");
+  const example = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
+  const w = (/** @type {number} */ n) => n.toString(16).padStart(64, "0");
+  /** @type {string[]} */ const urls = [];
+  /** @type {number[]} */ const asked = [];
+  /** @type {Record<string, any>} */ const nodes = { notes: { append: () => {} }, counts: {}, policy: {}, runs: null };
+  vm.runInNewContext(example, {
+    AbortController, AbortSignal: { timeout: undefined }, TextDecoder, console,
+    setTimeout: (/** @type {() => void} */ f, /** @type {number} */ ms) => { asked.push(ms); return setTimeout(f, 10); }, clearTimeout,
+    document: { getElementById: (/** @type {string} */ id) => nodes[id], createElement: () => ({}) },
+    fetch: (/** @type {string} */ url, /** @type {any} */ o) => {
+      if (url === "policy/general.txt") return Promise.resolve({ ok: true, text: async () => "p" });
+      urls.push(url);
+      if (url.includes("publicnode")) return new Promise(() => {}); // the first RPC never answers
+      const { method } = JSON.parse(o.body);
+      return Promise.resolve({ ok: true, json: async () => ({ result: method === "eth_call" ? "0x" + w(0) + w(0) + w(0) : [] }) });
+    },
+    hidelists: { check: async () => ({ action: "show" }), line: () => "" },
+  });
+  for (let i = 0; i < 50 && nodes.counts.textContent == null; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(nodes.counts.textContent, "No notes yet.", "the second RPC answered after the first timed out");
+  assert.deepEqual(urls, ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"]);
+  assert.ok(asked.includes(12000));
 });

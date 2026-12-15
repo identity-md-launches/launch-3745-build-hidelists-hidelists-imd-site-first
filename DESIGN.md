@@ -41,7 +41,9 @@ buttons and inputs, and 2px for the bar.
   orange under 25%, or `.frozen` text at zero), Started by (mono short address, swapped for an ENS name when it resolves),
   Hides ("counting…", then "N notes", or "Runs unreadable. Reload to try again." in `--warn` when that heartbeat's
   bounded read fails), and a filled **Use this list** button (`aria-expanded`, `aria-controls`). Rows are drawn from the
-  schedules collection at once; each row then reads its own heartbeat once. At table widths the column headers, short
+  schedules collection at once; each row then reads its own heartbeat once. The collection is read again when the
+  visitor returns to the page (and every 10 s for 30 min, while visible, after the report form was opened): new rows are
+  inserted in order, existing rows are repainted in place, so an open panel and the create form keep their state. At table widths the column headers, short
   owner addresses and note counts never wrap (`white-space: nowrap`); ENS names and policy text do.
   The status line above it is a `role=status` line ("Reading heartbeats…", "N lists on IMD.", "No lists yet.", read error in `--warn`).
   The frozen-list note under the table shows only when rows exist.

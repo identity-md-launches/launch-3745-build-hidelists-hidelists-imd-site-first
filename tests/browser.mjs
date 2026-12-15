@@ -27,11 +27,13 @@ const ALL = [frozen, live, low, other];
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" };
 const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: "127.0.0.1,localhost" } : undefined;
 
-/** @param {import("playwright").Page} page @param {{empty?: boolean, stallList?: boolean, stallDetail?: string}} o */
+/** @param {import("playwright").Page} page @param {{empty?: boolean, stallList?: boolean, stallDetail?: string, stallCollection?: boolean, collection?: () => any[], seen?: string[]}} o */
 async function prepare(page, o = {}) {
   await page.route(/^https:\/\/api\.imd\.fun\/schedules/, (route) => {
     const u = new URL(route.request().url());
-    if (u.pathname === "/schedules") return route.fulfill({ headers: cors, json: { count: 4, schedules: o.empty ? [other] : ALL } });
+    if (o.seen) o.seen.push(u.pathname);
+    if (u.pathname === "/schedules" && o.stallCollection) return; // never answers
+    if (u.pathname === "/schedules") { const list = o.collection ? o.collection() : o.empty ? [other] : ALL; return route.fulfill({ headers: cors, json: { count: list.length, schedules: list } }); }
     if (o.stallDetail && u.pathname.endsWith(o.stallDetail)) return; // never answers
     const s = ALL.find((x) => x.id === u.pathname.split("/")[2]);
     return s ? route.fulfill({ headers: cors, json: s }) : route.fulfill({ status: 404, headers: cors, body: "" });
@@ -173,6 +175,79 @@ if (!args.includes("--skip-stall")) {
   await page.waitForFunction(() => /list skipped/.test(document.getElementById("counts")?.textContent || ""), null, { timeout: 30000 }).catch(() => {});
   const c = await page.locator("#counts").textContent();
   expect(/list skipped/.test(c || ""), `stalled list: after ${Math.round((Date.now() - t0) / 1000)} s the line reads "${c}" and ${await page.locator("#notes p").count()} notes show`);
+  await page.close();
+}
+
+// Review round 3. A new list shows up after the visitor comes back from IMD's report form, with no reload.
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, proxy });
+  let published = false;
+  /** @type {string[]} */ const seen = [];
+  const page = await prepare(await ctx.newPage(), { collection: () => published ? [FIX.schedule] : [other], seen });
+  await ctx.route(/^https:\/\/explorer\.imd\.fun\//, (route) => route.fulfill({ contentType: "text/html", body: "<title>report form</title>" }));
+  await page.goto(server.url);
+  await page.waitForFunction(() => document.getElementById("lists-status")?.textContent === "No lists yet.", null, { timeout: 10000 }).catch(() => {});
+  expect(await page.locator("#lists-status").textContent() === "No lists yet.", "return: starts with no lists");
+  await page.locator("#list-name").fill("calm notes");
+  const [popup] = await Promise.all([ctx.waitForEvent("page"), page.getByRole("link", { name: "Open IMD’s report form ↗" }).click()]);
+  published = true; // the visitor pays on IMD; the heartbeat now exists
+  await popup.close();
+  await page.bringToFront();
+  const t0 = Date.now();
+  await page.locator("tr.list").first().waitFor({ timeout: 15000 }).catch(() => {});
+  expect(await page.locator("tr.list").count() === 1 && await page.locator("#lists-status").textContent() === "1 list on IMD.",
+    `return: the new row appears without a reload after ${Math.round((Date.now() - t0) / 100) / 10} s (${seen.filter((x) => x === "/schedules").length} collection reads)`);
+  expect(await page.locator("#list-name").inputValue() === "calm notes", "return: the create form keeps its text");
+  expect(await page.locator("#lists-empty-next").isHidden(), "return: the empty-state links are hidden once there is a list");
+  // an open disclosure survives a later refresh
+  await page.getByRole("button", { name: "Use this list" }).click();
+  await page.locator(`#use-${FIX.schedule.id}`).getByLabel("Holders only").check();
+  const reads = seen.filter((x) => x === "/schedules").length;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForTimeout(5600);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForTimeout(500);
+  expect(seen.filter((x) => x === "/schedules").length > reads && await page.locator("tr.list").count() === 1 &&
+    await page.locator(`#use-${FIX.schedule.id}`).isVisible() && await page.locator(`#use-${FIX.schedule.id}`).getByLabel("Holders only").isChecked(),
+    "return: a later refresh keeps one row and the open panel with its choice");
+  await page.screenshot({ path: join(out, "return-390.png") });
+  await ctx.close();
+}
+
+// Review round 3. An embed on plain HTTP has no crypto.subtle: a heartbeat list cannot be verified, so it is unreadable.
+for (const fallback of ["hold", "show"]) {
+  const page = await prepare(await browser.newPage({ viewport: { width: 390, height: 844 } }));
+  /** @type {string[]} */ const bodies = [];
+  page.on("request", (r) => { if (r.url().includes("/files/")) bodies.push(r.url()); });
+  const script = await readFile(new URL("../dist/hidelists.js", import.meta.url), "utf8");
+  await page.route(/^http:\/\/fixture-review\.test\//, (route) => route.request().url().endsWith("/hidelists.js")
+    ? route.fulfill({ contentType: "text/javascript", body: script })
+    : route.fulfill({ contentType: "text/html", body: `<!doctype html><title>embed</title><script src="/hidelists.js" data-lists="${FIX.schedule.id}" data-fallback="${fallback}"></script>` }));
+  await page.goto("http://fixture-review.test/embed");
+  const r = await page.evaluate(async ([ref, owner]) => {
+    const a = await /** @type {any} */ (window).hidelists.check(ref, owner, 100);
+    return { secure: isSecureContext, subtle: typeof crypto.subtle, a, line: /** @type {any} */ (window).hidelists.line([a]) };
+  }, [`eip155:1:0x6225e2eacdf209fa4c28c14e645135176b805898/0x${"11".repeat(32)}`, FIX.schedule.owner]);
+  const want = fallback === "hold"
+    ? r.a.action === "hide" && r.a.reason === "list unreadable" && r.line === "Notes are held because a list could not be read. Reload to try again."
+    : r.a.action === "show" && r.line === "list skipped: " + FIX.schedule.id;
+  expect(!r.secure && r.subtle === "undefined" && want && bodies.length === 0, `http embed, ${fallback}: ${JSON.stringify(r)}, ${bodies.length} report bodies read`);
+  await page.close();
+}
+
+// Review round 3. Without AbortSignal.timeout the example still reads its RPCs, and a stalled collection settles at 15 s.
+if (!args.includes("--skip-stall")) {
+  const page = await prepare(await browser.newPage({ viewport: { width: 390, height: 844 } }), { stallCollection: true });
+  await page.addInitScript(() => { /** @type {any} */ (AbortSignal).timeout = undefined; });
+  let rpcCalls = 0;
+  page.on("request", (r) => { if (/publicnode|drpc/.test(r.url())) rpcCalls++; });
+  await page.goto(server.url);
+  const t0 = Date.now();
+  await page.waitForFunction(() => /Could not read the lists/.test(document.getElementById("lists-status")?.textContent || ""), null, { timeout: 20000 }).catch(() => {});
+  const status = await page.locator("#lists-status").textContent();
+  expect(/Could not read the lists from IMD/.test(status || ""), `no AbortSignal.timeout: the stalled collection says "${status}" after ${Math.round((Date.now() - t0) / 100) / 10} s`);
+  await page.waitForFunction(() => document.getElementById("counts")?.textContent !== "Reading notes…", null, { timeout: 30000 }).catch(() => {});
+  expect(rpcCalls > 0, `no AbortSignal.timeout: the example made ${rpcCalls} RPC calls; its line reads "${await page.locator("#counts").textContent()}", ${await page.locator("#notes p").count()} notes drawn`);
   await page.close();
 }
 

@@ -104,6 +104,12 @@
     return Promise.resolve().then(function () { return G.fetch(url, opts(signal)); })
       .then(function (r) { if (!r.ok) { var e = new Error("HTTP " + r.status); e.status = r.status; throw e; } return r.json(); });
   }
+  // SHA-256 in this browser, or null. Without it (crypto.subtle exists only in secure contexts, so a
+  // page served over plain HTTP has none) no run can be verified, and a heartbeat list is unreadable.
+  function canVerify() {
+    var subtle = G.crypto && G.crypto.subtle;
+    return subtle && typeof subtle.digest === "function" ? subtle : null;
+  }
   function hex(buf) { return Array.from(new Uint8Array(buf), function (b) { return b.toString(16).padStart(2, "0"); }).join(""); }
   // The json block a run's report ends with: the last fenced block marked json. Fences are whole
   // Markdown lines (``` or ~~~, closed by the same character at least as long), so backticks inside
@@ -128,10 +134,18 @@
     return JSON.parse(last);
   }
   // A run's block must be list format v1 as documented: hidelists 1, a name, entries, and sources
-  // that each have kind, chain, contract and checked. (List files keep the older, looser reading.)
+  // that each have kind, chain, contract and checked. Every entry must be a documented ref with
+  // action "hide" and one of the five reasons; an empty entries array is valid. A block with any
+  // malformed entry is invalid as a whole, so it cannot take one of the 7 places. (List files keep
+  // the older, looser reading.)
+  var V1_REF = /^eip155:(?:1:0x[0-9a-f]{40}\/0x[0-9a-f]{64}|\d+:tx:0x[0-9a-f]{64}#\d+)$/i;
+  function isEntry(e) {
+    return !!e && typeof e === "object" && !Array.isArray(e) && typeof e.ref === "string" && V1_REF.test(e.ref.trim()) &&
+      e.action === "hide" && REASONS.indexOf(e.reason) >= 0;
+  }
   function isV1(j) {
     if (!j || typeof j !== "object" || Array.isArray(j) || j.hidelists !== 1) return false;
-    if (typeof j.name !== "string" || !j.name.trim() || !Array.isArray(j.entries)) return false;
+    if (typeof j.name !== "string" || !j.name.trim() || !Array.isArray(j.entries) || !j.entries.every(isEntry)) return false;
     return Array.isArray(j.sources) && j.sources.length > 0 && j.sources.every(function (s) {
       if (!s || typeof s !== "object") return false;
       var c = typeof s.checked === "number" || (typeof s.checked === "string" && /^\d+$/.test(s.checked)) ? Number(s.checked) : -1;
@@ -148,8 +162,8 @@
       var a = m && Array.isArray(m.artifacts) ? m.artifacts.filter(function (x) { return x && x.name === "report"; })[0] : null;
       var path = a && str(a.path).replace(/^\/+/, "");
       if (!a || !/^[\w.\/-]+$/.test(path) || path.split("/").indexOf("..") >= 0 || !/^[0-9a-f]{64}$/i.test(str(a.hash))) return { status: "invalid", job: job };
-      var subtle = G.crypto && G.crypto.subtle;
-      if (!subtle) return { status: "invalid", job: job };
+      var subtle = canVerify();
+      if (!subtle) throw new Error("sha-256 unavailable"); // cannot verify: not the same as invalid
       return Promise.resolve().then(function () { return G.fetch(base + "files/" + path, opts(signal)); }).then(function (r) {
         if (r.status === 404) return { status: "missing", job: job };
         if (!r.ok) throw new Error("HTTP " + r.status);
@@ -204,6 +218,12 @@
   // invalid runs are skipped. The result also names the newest published report, counted or not.
   function heartbeat(id) {
     id = str(id).trim().toLowerCase();
+    if (!beats[id] && !canVerify()) {
+      // Unreadable, not empty: data-fallback decides (hold holds every note, show skips the list).
+      var no = Promise.reject(new Error("sha-256 unavailable: reports cannot be verified"));
+      no.catch(function () {});
+      return no;
+    }
     if (!beats[id]) {
       var d = deadline(WAIT);
       beats[id] = d.race(getJSON(SCHEDULES + id, d.signal).then(function (s) {

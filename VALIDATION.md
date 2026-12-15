@@ -16,11 +16,11 @@
 
 | Command | Result |
 | --- | --- |
-| `npm run build` | passed. 8 files in `dist/`, 107,151 bytes; example list pins match; all `src`/`href` relative and present |
+| `npm run build` | passed. 8 files in `dist/`, 112,190 bytes; example list pins match; all `src`/`href` relative and present |
 | `npm run typecheck` | passed, exit 0 |
-| `npm test` (`tests/hidelists.test.mjs` + `tests/heartbeat.test.mjs`) | 38 of 38 passed |
-| `node --test test/*.test.mjs` | 49 of 49 passed |
-| `node tests/browser.mjs --executable <chromium headless shell 1248> --rpc <mainnet endpoint>` | 80 of 80 passed (results below) |
+| `npm test` (`tests/hidelists.test.mjs` + `tests/heartbeat.test.mjs`) | 43 of 43 passed (round 3) |
+| `node --test test/*.test.mjs` | 49 of 49 passed (round 3) |
+| `node tests/browser.mjs --rpc https://ethereum-rpc.publicnode.com` (headless shell 1259) | round 3: 86 of 89 passed; the 3 misses are console 403s from publicnode (see round 3 below). Round 2: 80 of 80 with another `--rpc` endpoint |
 | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | 15 of 16 passed |
 
 The browser check ran on headless shell 1248 via `--executable`. For the probe (round 2) Playwright's own headless
@@ -126,6 +126,27 @@ deadline needed `AbortSignal.timeout`), and all pass on the new build.
 Harness changes: `tests/heartbeat.test.mjs` fakes `setTimeout` (12 s → 70 ms) instead of `AbortSignal.timeout`;
 `tests/hidelists.test.mjs` and `test/wrap.test.mjs` let the 12 s deadline run as a real, unref'd timer, because the manual
 timer queue in two `test/wrap.test.mjs` tests assumed the scan retry was the only timer.
+
+## Review round 3 (reopened findings)
+
+Each finding was reproduced first. The new VM tests were run against the previously accepted `dist/` (copied to
+`test/scratch/old/`): all 4 failed there and pass on the new build. The browser scenarios follow the reviewer's steps.
+
+| Finding | Where | Fix | Proof |
+| --- | --- | --- | --- |
+| A malformed entry displaces a valid run (high) | `site/hidelists.js:142` `isEntry`, `:146` `isV1` | A heartbeat run is v1 only when every entry is an object with a documented ref (`eip155:1:<contract>/<0x 64 hex>` or `eip155:<chain>:tx:<hash>#<index>`), `action` "hide" and one of the five reasons. Empty `entries` stays valid. File lists keep the permissive reader. | `tests/heartbeat.test.mjs`: 8 runs, seq 1 hides `…1111` spam, seq 2–7 `entries: []`, seq 8 `entries: [bad]` for 10 bad shapes including `null`. Seq 8 is invalid, seq 7–1 are used, and `check(ref, owner, 100)` returns `{hide, spam}`. Both ref forms and an empty array are valid. A list file with a `null` entry still applies. On the old build, seq 8 counted and the answer was `show`. |
+| Hold shows listed notes on HTTP embeds (high) | `site/hidelists.js:109` `canVerify`, `:221`, `:166` | Without `crypto.subtle.digest`, `heartbeat()` rejects at once ("sha-256 unavailable"), so the list is unreadable and `data-fallback` applies. `readRun` also treats a missing digest as a transport error, not invalid. | VM with `crypto` lacking `subtle`: hold returns `{hide, "list unreadable"}` and the retry line, with 0 report-body requests. Show shows and returns "list skipped: <id>". The example file list still applies. Browser: `http://fixture-review.test/embed` at 390×844, where `isSecureContext` is false and `crypto.subtle` is undefined. Hold gives `{hide, list unreadable}` and "Notes are held because a list could not be read. Reload to try again."; show gives "list skipped". 0 bodies read. |
+| New list invisible until reload (high) | `site/app.js:277–350` `loadLists`, `watchReturn`; `:150` `buildRow(…, before)` | The collection is read again on `visibilitychange`, `focus` and `pageshow` (at most every 5 s). After the report-form link is clicked, it is also read every 10 s for 30 min while the page is visible, because headless Chromium reports no visibility change on return. New rows are inserted in order before the next shown row. Existing rows are repainted in place (`update`). A failed refresh leaves drawn rows alone. Empty-state links are hidden once a row exists. | Browser at 390×844: empty collection, then "No lists yet.". Fill the name, click "Open IMD's report form ↗", switch the collection to the fixture, close the popup. One row and "1 list on IMD." appear after 10.3 s (2 collection reads), and the name field keeps "calm notes". After opening "Use this list" and choosing "Holders only", two more refreshes keep one row and the open panel with its choice. |
+| Page reads need `AbortSignal.timeout` (medium, advisory) | `site/index.html:126` example `rpc`, `site/app.js:30` `timed` | A plain timer plus optional `AbortController`, with the same deadlines: 12 s per example RPC (the body read is bounded too) and per ENS read, and 15 s for the collection. Globals are read through `globalThis`, so the goal's VM suite still runs the example unchanged. | VM: the example with `AbortSignal.timeout` undefined and a stalled first RPC falls through to the second, ending "No notes yet."; a 12000 ms timer was set. `timed()` rejects a stalled read at its 15000 ms timer and aborts it, and works with no `AbortController`. Browser with `AbortSignal.timeout = undefined`: a stalled collection says "Could not read the lists from IMD. Reload to try again." at 15 s. The example made 7 RPC calls and read "1 note hidden: spam" with 2 notes drawn. |
+
+Browser run (round 3, `--rpc https://ethereum-rpc.publicnode.com`): 86 of 89. The 3 misses are "no console errors" at
+1280/390/320: one "403 (Forbidden)" each, from publicnode refusing some calls from this machine, which the page survives.
+With `--rpc https://eth.drpc.org` drpc answered 429, which also failed ENS and one example read. Without `--rpc`, the live RPCs gave
+403/429 the same way. All functional checks passed in the publicnode run. Design probe (round 3): 15 of 16 again, with the
+same copy-budget miss as above (62 words at 390). The visual design did not change this round. The six Better Interface
+domains were rechecked only for the changed behaviour. Writing: the existing status lines are reused and no new copy was added
+except the README and VALIDATION text. UI: the open panel and form state survive a refresh. Accessibility: rows are
+inserted, never re-created, so focus is not lost.
 
 ## Completion
 

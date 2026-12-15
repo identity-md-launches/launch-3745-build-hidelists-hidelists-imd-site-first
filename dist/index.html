@@ -122,14 +122,21 @@ const counts = document.getElementById("counts");
 
 async function rpc(method, params) {
   for (const url of ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"]) {
+    // A 12 s deadline from a plain timer; an AbortController, where there is one, cancels the request.
+    const G = globalThis;
+    const controller = G.AbortController ? new G.AbortController() : null;
+    let timer;
     try {
-      const response = await fetch(url, {
+      const late = new Promise((_, reject) => {
+        if (G.setTimeout) timer = G.setTimeout(() => { if (controller) controller.abort(); reject(new Error("timeout")); }, 12000);
+      });
+      const response = await Promise.race([fetch(url, {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({jsonrpc: "2.0", id: 1, method, params}),
-        signal: AbortSignal.timeout(12000)
-      });
+        signal: controller ? controller.signal : undefined
+      }), late]);
       if (response.ok) {
-        const reply = await response.json();
+        const reply = await Promise.race([response.json(), late]);
         if (reply.error) continue;
         // The target call returns three ABI words. Empty bytes do not prove an empty thread.
         if (method === "eth_call") {
@@ -142,7 +149,7 @@ async function rpc(method, params) {
         if (method === "eth_getLogs" && (!Array.isArray(reply.result) || !reply.result.length)) continue;
         if (reply.result != null) return reply.result;
       }
-    } catch { /* Try the other public RPC. */ }
+    } catch { /* Try the other public RPC. */ } finally { if (G.clearTimeout) G.clearTimeout(timer); }
   }
   throw new Error("RPC unavailable");
 }

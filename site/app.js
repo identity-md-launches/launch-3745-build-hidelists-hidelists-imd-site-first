@@ -25,6 +25,19 @@
     return e;
   }
   function str(v) { return v == null ? "" : String(v); }
+  // fetch with a deadline that works in every browser: a plain timer rejects at `ms`, and an
+  // AbortController, where there is one, cancels the request. (AbortSignal.timeout is not required.)
+  function timed(url, init, ms) {
+    var ctl = G.AbortController ? new G.AbortController() : null, timer;
+    var opts = Object.assign({}, init || {});
+    if (ctl) opts.signal = ctl.signal;
+    var late = new Promise(function (_, no) {
+      timer = G.setTimeout(function () { if (ctl) { try { ctl.abort(); } catch (e) { /* done */ } } no(new Error("timeout")); }, ms);
+    });
+    var req = Promise.resolve().then(function () { return G.fetch(url, opts); })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+    return Promise.race([req, late]).finally(function () { G.clearTimeout(timer); });
+  }
 
   // ---- formatting ----
   function cadence(c) {
@@ -110,11 +123,8 @@
     names[addr] = (async function () {
       for (var i = 0; i < RPCS.length; i++) {
         try {
-          var r = await G.fetch(RPCS[i], { method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: UR, data: data }, "latest"] }),
-            signal: G.AbortSignal && G.AbortSignal.timeout ? G.AbortSignal.timeout(12000) : undefined });
-          if (!r.ok) continue;
-          var j = await r.json();
+          var j = await timed(RPCS[i], { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: UR, data: data }, "latest"] }) }, 12000);
           if (!j || j.error) return ""; // a revert means no primary name
           var hex = str(j.result).slice(2);
           if (hex.length < 192) return "";
@@ -135,7 +145,9 @@
   var rows = [];
   function cell(tr, label) { var td = el("td"); if (label) td.setAttribute("data-label", label); tr.appendChild(td); return td; }
 
-  function buildRow(s, info, tbody) {
+  // Builds one row and its "use this list" row, before `before` (or at the end). Returns the two
+  // rows and update(s), which repaints the schedule and runs cells from a newer collection record.
+  function buildRow(s, info, tbody, before) {
     var id = info.id;
     var tr = el("tr", "list"); tr.id = "list-" + id;
     var c1 = cell(tr);
@@ -172,11 +184,11 @@
     var btn = el("button", "primary", "Use this list"); btn.type = "button";
     btn.setAttribute("aria-expanded", "false"); btn.setAttribute("aria-controls", "use-" + id);
     c6.appendChild(btn);
-    tbody.appendChild(tr);
+    tbody.insertBefore(tr, before || null);
 
     var use = el("tr", "use"); use.id = "use-" + id; use.hidden = true;
     var td = el("td"); td.colSpan = 6; use.appendChild(td);
-    tbody.appendChild(use);
+    tbody.insertBefore(use, before || null);
     // One bounded read per row (hidelists.js gives every heartbeat read a 12 second deadline).
     var read = G.hidelists.heartbeat(id);
     read.then(function (l) {
@@ -193,6 +205,7 @@
       if (open && !built) { built = true; buildUse(td, s, info, read); }
       if (open) { var first = td.querySelector("pre"); if (first) first.focus(); }
     });
+    return { tr: tr, use: use, update: function (next) { s = Object.assign({}, s, next); paintRuns(s); } };
   }
 
   var uid = 0;
@@ -258,36 +271,80 @@
     td.appendChild(ol);
   }
 
+  // The table is read from the collection when the page opens and again when the visitor comes
+  // back to it (from IMD's report form, say), so a new list shows up by itself. A refresh adds new
+  // rows in place and repaints the rest: open "use this list" rows and the create form keep their state.
+  var shown = {}; // heartbeat id -> row from buildRow
+  var reading = null, lastRead = 0;
+  function order(a, b) {
+    var oa = STATUS_ORDER[a.s.status] ?? 2, ob = STATUS_ORDER[b.s.status] ?? 2;
+    if (oa !== ob) return oa - ob;
+    return (Date.parse(b.s.lastRunAt || b.s.createdAt) || 0) - (Date.parse(a.s.lastRunAt || a.s.createdAt) || 0);
+  }
   function loadLists() {
+    if (reading) return reading;
     var status = $("lists-status");
-    G.fetch(API + "?limit=100", { cache: "no-cache", signal: G.AbortSignal && G.AbortSignal.timeout ? G.AbortSignal.timeout(15000) : undefined })
-      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    lastRead = Date.now();
+    reading = timed(API + "?limit=100", { cache: "no-cache" }, 15000)
       .then(function (j) {
+        now = Date.now();
         var all = Array.isArray(j) ? j : (j && Array.isArray(j.schedules) ? j.schedules : []);
         var found = [];
-        all.forEach(function (s) { var info = G.hidelists.heartbeatInfo(s); if (info) found.push({ s: s, info: info }); });
-        found.sort(function (a, b) {
-          var oa = STATUS_ORDER[a.s.status] ?? 2, ob = STATUS_ORDER[b.s.status] ?? 2;
-          if (oa !== ob) return oa - ob;
-          return (Date.parse(b.s.lastRunAt || b.s.createdAt) || 0) - (Date.parse(a.s.lastRunAt || a.s.createdAt) || 0);
+        all.forEach(function (s) { var info = G.hidelists.heartbeatInfo(s); if (info && info.id) found.push({ s: s, info: info }); });
+        found.sort(order);
+        status.removeAttribute("data-state");
+        var tbody = $("lists-body");
+        // Rows are drawn from the collection at once; each new row then reads its own heartbeat.
+        // A row already on the page stays where it is and is repainted; a new one goes in its place
+        // in the order, before the next row that is already shown.
+        found.forEach(function (f, i) {
+          if (shown[f.info.id]) { shown[f.info.id].update(f.s); return; }
+          var next = null;
+          for (var k = i + 1; k < found.length && !next; k++) if (shown[found[k].info.id]) next = shown[found[k].info.id].tr;
+          shown[f.info.id] = buildRow(f.s, f.info, tbody, next);
         });
-        if (!found.length) {
+        var n = Object.keys(shown).length;
+        if (!n) {
           status.textContent = "No lists yet.";
           $("lists-empty-next").hidden = false;
           return;
         }
-        var tbody = $("lists-body");
-        // Rows are drawn from the collection at once; each row then reads its own heartbeat.
-        found.forEach(function (f) { buildRow(f.s, f.info, tbody); });
-        status.textContent = found.length + (found.length === 1 ? " list" : " lists") + " on IMD.";
+        status.textContent = n + (n === 1 ? " list" : " lists") + " on IMD.";
+        $("lists-empty-next").hidden = true;
         $("lists-wrap").hidden = false;
         $("frozen-note").hidden = false;
       })
       .catch(function () {
+        // A failed refresh leaves the rows already drawn alone.
+        if (Object.keys(shown).length) return;
         status.textContent = "Could not read the lists from IMD. Reload to try again.";
         status.setAttribute("data-state", "error");
         $("lists-empty-next").hidden = false;
-      });
+      })
+      .finally(function () { reading = null; });
+    return reading;
+  }
+  // Read again when the page is shown again, at most every 5 s. After the report form was opened,
+  // also read every 10 s while this page is visible, for 30 minutes, since the new heartbeat may only
+  // appear after the visitor has paid (some browsers do not report the return as a visibility change).
+  var REFRESH_GAP = 5000, POLL = 10000, POLL_FOR = 30 * 60 * 1000, pollUntil = 0, pollTimer = null;
+  function visible() { return !doc.visibilityState || doc.visibilityState === "visible"; }
+  function refresh() { if (visible() && Date.now() - lastRead >= REFRESH_GAP) loadLists(); }
+  function poll() {
+    pollTimer = null;
+    if (Date.now() > pollUntil) return;
+    refresh();
+    pollTimer = G.setTimeout(poll, POLL);
+  }
+  function watchReturn() {
+    doc.addEventListener("visibilitychange", refresh);
+    G.addEventListener("focus", refresh);
+    G.addEventListener("pageshow", function (e) { if (e.persisted) refresh(); });
+    var launch = doc.querySelector('a[href^="https://explorer.imd.fun/launch"]');
+    if (launch) launch.addEventListener("click", function () {
+      pollUntil = Date.now() + POLL_FOR;
+      if (!pollTimer) pollTimer = G.setTimeout(poll, POLL);
+    });
   }
 
   // ---- create form ----
@@ -309,6 +366,6 @@
     paint();
   }
 
-  G.hidelistsPage = { brief: brief, scriptLine: scriptLine, cadence: cadence, ago: ago };
-  if (doc && doc.getElementById && $("lists-body")) { initCreate(); loadLists(); }
+  G.hidelistsPage = { brief: brief, scriptLine: scriptLine, cadence: cadence, ago: ago, timed: timed };
+  if (doc && doc.getElementById && $("lists-body")) { initCreate(); loadLists(); watchReturn(); }
 })(globalThis);
