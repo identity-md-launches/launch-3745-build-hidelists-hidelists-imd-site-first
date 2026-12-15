@@ -1,0 +1,21 @@
+{
+  "name": "hidelists-site",
+  "version": "1.0.0",
+  "private": true,
+  "description": "hidelists.imd.site: public lists of onchain messages to hide. Static one-page site.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --test tests/hidelists.test.mjs",
+    "test:browser": "node tests/browser.mjs",
+    "verify:list": "node scripts/verify-list.mjs",
+    "preview": "node scripts/serve.mjs",
+    "check": "npm run build && npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "playwright": "1.66.0",
+    "typescript": "^5.9.0"
+  }
+}

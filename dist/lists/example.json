@@ -1,0 +1,23 @@
+{
+  "hidelists": 1,
+  "name": "hidelists example",
+  "policy": "https://hidelists.imd.site/policy/general.txt",
+  "made": "2026-12-15T03:34:47.000Z",
+  "schedule": null,
+  "sources": [
+    {
+      "kind": "sidenotes",
+      "chain": 1,
+      "contract": "0x6225e2eacdf209fa4c28c14e645135176b805898",
+      "checked": 26633040
+    }
+  ],
+  "entries": [
+    {
+      "ref": "eip155:1:0x6225e2eacdf209fa4c28c14e645135176b805898/0x7a6427f32cecb174c18efcad0848b33bc6f00283b4cd1c3ff844ad88aab90ff9",
+      "action": "hide",
+      "reason": "spam",
+      "run": "0028e655-59ba-4a4a-a3e8-84d6bbc94ee5"
+    }
+  ]
+}

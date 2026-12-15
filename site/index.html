@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hidelists — public lists for onchain messages</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: auto; max-width: 46rem; padding: 3rem 5% 5rem; background: #fcfbf6;
+    color: #202c29; font: 1rem/1.6 system-ui, sans-serif; overflow-wrap: anywhere }
+  h1, h2 { font-family: Georgia, serif; line-height: 1.15; letter-spacing: -.035em; margin: 0 }
+  h1 { font-size: 3.6rem }
+  h2 { font-size: 1.9rem }
+  h2::before { counter-increment: section; content: counter(section, decimal-leading-zero);
+    font: bold .9rem monospace; vertical-align: middle; margin-right: 1rem; color: #176557 }
+  main { counter-reset: section }
+  section { border-top: 1px solid #becac2; margin-top: 2rem; padding-top: 1.6rem }
+  a, code, #counts { color: #115c50 }
+  a { text-underline-offset: .18em }
+  code, pre { font: .9rem/1.6 monospace }
+  pre, #thread, #policy { padding: 1rem; background: #eaf1ea; border-left: 3px solid #287665 }
+  pre, #policy, #notes p { white-space: pre-wrap }
+  #thread p { margin: 0 }
+  #notes p + p, #notes:not(:empty) + #counts:not(:empty) { border-top: 1px solid #becac2; margin-top: .8rem; padding-top: .8rem }
+  #counts { font-size: .9rem; font-weight: 600 }
+  ul { padding-left: 1.25rem }
+  li { margin: .55rem 0 }
+</style>
+</head>
+<body>
+<header>
+  <h1>hidelists</h1>
+  <p>Public lists of onchain messages to hide. Each site chooses its lists and its own rules. Nothing changes onchain.</p>
+</header>
+<main>
+<section>
+  <h2>Working example</h2>
+  <p>This read-only view of the Sidenotes contract’s own thread on Ethereum uses the <a href="lists/example.json">example list</a>.</p>
+  <div id="thread" aria-live="polite">
+    <div id="notes"></div>
+    <p id="counts">Reading notes…</p>
+  </div>
+  <p>Target <code>eip155:1:0x6225e2eacdf209fa4c28c14e645135176b805898</code></p>
+</section>
+<section>
+  <h2>How to add it</h2>
+  <p>Paste this tag before the code that checks messages.</p>
+  <pre><code>&lt;script src="https://hidelists.imd.site/hidelists.js"
+  data-lists="https://hidelists.imd.site/lists/example.json"
+  data-tokens="0xD34a99Bc0f67aE1bbd63C660e6d0b0dd03E263B7:1"
+  data-show="holders-first"&gt;&lt;/script&gt;</code></pre>
+  <ul>
+    <li><code>data-lists</code> accepts comma-separated list URLs. Any hide wins. A message counts as reviewed once any list has checked its source through that block.</li>
+    <li><code>data-tokens</code> optionally lists Ethereum token or NFT contracts separated by commas. Append a minimum in whole tokens, as above for one IMD. Otherwise any holding counts.</li>
+    <li><code>data-show</code> defaults to <code>all</code> for immediate display. Use <code>holders-first</code> to make others wait for review or <code>holders-only</code> to show only holders’ messages.</li>
+  </ul>
+  <p><code>await hidelists.check(ref, author, block)</code> returns <code>{action: "show", reason: ""}</code> or <code>{action: "hide", reason: "…"}</code>. A hide gives a list reason, “waiting for review” or “not a holder”. Use <code>hidelists.line(answers)</code> for the counts below the thread.</p>
+  <p>Threads from <code>sidenotes.js</code> follow these rules through the undocumented <code>element.__sidenotes</code> property, the only way in. If it’s missing, a plain line says the thread is unfiltered.</p>
+</section>
+<section>
+  <h2>List format and policy</h2>
+  <p>Version 1 uses one JSON file per list.</p>
+  <ul>
+    <li>Set <code>hidelists</code> to <code>1</code>. Include the list’s <code>name</code>, its <code>policy</code> URL, when it was <code>made</code> and the IMD <code>schedule</code> ID if it has one.</li>
+    <li>Each item in <code>sources</code> gives the <code>kind</code>, <code>chain</code>, <code>contract</code> and <code>checked</code> (last block reviewed).</li>
+    <li>Each item in <code>entries</code> gives the <code>ref</code>, <code>action</code> ("hide"), <code>reason</code> and <code>run</code> (job ID). Never include the message text.</li>
+    <li>Choose one reason from <code>threat</code>, <code>doxxing</code>, <code>scam</code>, <code>illegal</code> or <code>spam</code>.</li>
+  </ul>
+  <p>For a sidenote use <code>eip155:1:&lt;contract&gt;/&lt;note id&gt;</code>.<br>
+  For another event use <code>eip155:&lt;chain&gt;:tx:&lt;hash&gt;#&lt;log index&gt;</code>.</p>
+  <h3>Example policy</h3>
+  <p id="policy">Loading policy…</p>
+</section>
+<section>
+  <h2>How to report</h2>
+  <p>Post a sidenote of kind 3 with its <code>parent</code> set to the ID of the note you’re reporting.</p>
+</section>
+<section>
+  <h2>How to run a list</h2>
+  <p>Give the list its own small site. Set up a scheduled swarm job to read notes since <code>checked</code>, apply the policy, advance the reviewed block, rewrite the file and republish the site.</p>
+  <p>With a schedule, the script shows runs left under the Sidenotes thread and links to <code>https://explorer.imd.fun/heartbeats/&lt;schedule id&gt;</code>, where anyone can add runs.</p>
+</section>
+</main>
+<script src="./hidelists.js" data-lists="lists/example.json"></script>
+<script>
+const policy = document.getElementById("policy");
+fetch("policy/general.txt").then(response => {
+  if (!response.ok) throw new Error();
+  return response.text();
+}).then(text => { policy.textContent = text; })
+  .catch(() => { policy.textContent = "Could not load the policy."; });
+
+const contract = "0x6225e2eacdf209fa4c28c14e645135176b805898";
+const target = "eip155:1:" + contract;
+// Keccak-256 of the fixed target and of the Sidenotes Note event signature.
+const hash = "0x1f8585e42b6b597b0c8ebe77dd71e5418e69d35d16656f7983947ff241a84001";
+const topic = "0x94d608d7839641065dab138f6f1de153b120f8e2ab086f1b58f7a91c50e0197c";
+const counts = document.getElementById("counts");
+
+async function rpc(method, params) {
+  for (const url of ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"]) {
+    try {
+      const response = await fetch(url, {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({jsonrpc: "2.0", id: 1, method, params}),
+        signal: AbortSignal.timeout(12000)
+      });
+      if (response.ok) {
+        const reply = await response.json();
+        if (reply.result != null) return reply.result;
+      }
+    } catch { /* Try the other public RPC. */ }
+  }
+  throw new Error("RPC unavailable");
+}
+
+function decode(log) {
+  const data = log.data.slice(2);
+  const number = offset => parseInt(data.slice(offset, offset + 64), 16);
+  const offset = number(7 * 64) * 2;
+  const hex = data.slice(offset + 64, offset + 64 + number(offset) * 2);
+  const bytes = Uint8Array.from(hex.match(/../g) || [], pair => parseInt(pair, 16));
+  return {
+    id: log.topics[1], author: "0x" + log.topics[2].slice(-40),
+    parent: "0x" + data.slice(0, 64), kind: number(64), previous: number(128),
+    block: Number(log.blockNumber), text: new TextDecoder().decode(bytes)
+  };
+}
+
+async function thread() {
+  // target(bytes32) returns the last block in its second word.
+  const data = "0x90c9d877" + hash.slice(2);
+  const result = await rpc("eth_call", [{to: contract, data}, "latest"]);
+  let block = Number("0x" + result.slice(66, 130));
+  const events = [];
+  while (block) {
+    const height = "0x" + block.toString(16);
+    const logs = await rpc("eth_getLogs", [{
+      address: contract, fromBlock: height, toBlock: height, topics: [topic, null, null, hash]
+    }]);
+    logs.sort((a, b) => Number(b.logIndex) - Number(a.logIndex));
+    events.push(...logs.map(decode));
+    const previous = events.at(-1)?.previous;
+    if (!logs.length || !(previous < block)) throw new Error("Incomplete thread");
+    block = previous;
+  }
+  const removed = new Set(events.filter(n => n.kind === 2).map(n => n.author + "/" + n.parent));
+  const notes = events.filter(n => n.kind === 0 && !removed.has(n.author + "/" + n.id));
+  const answers = await Promise.all(notes.map(n =>
+    hidelists.check(target + "/" + n.id, n.author, n.block)));
+  notes.forEach((note, i) => {
+    if (answers[i].action !== "show") return;
+    const p = document.createElement("p");
+    p.dir = "auto";
+    p.textContent = note.text;
+    document.getElementById("notes").append(p);
+  });
+  counts.textContent = hidelists.line(answers) || (notes.length ? "" : "No notes yet.");
+}
+thread().catch(() => { counts.textContent = "Could not read the thread. Reload to try again."; });
+</script>
+</body>
+</html>
