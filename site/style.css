@@ -16,7 +16,7 @@
 }
 * { box-sizing: border-box }
 [hidden] { display: none !important }
-body { margin: auto; max-width: 64rem; padding: var(--s6) 5% 5rem; background: var(--paper);
+body { margin: auto; max-width: 72rem; padding: var(--s6) 5% 5rem; background: var(--paper);
   color: var(--ink); font: var(--t-body)/1.6 system-ui, sans-serif; overflow-wrap: anywhere }
 h1, h2, h3 { font-family: Georgia, serif; line-height: 1.15; margin: 0; text-wrap: balance }
 h1, h2 { letter-spacing: -.035em }
@@ -72,11 +72,32 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
 .sub { color: var(--ink-soft); display: block }
 .count { color: var(--ink-soft) }
 .unreadable { color: var(--warn) }
-/* whole values on one line: column headers, short owner addresses and note counts */
-th, td .mono, td.hides .count, td.hides > span:not(.unreadable) { white-space: nowrap; overflow-wrap: normal }
+/* whole values on one line: column headers, names and short owner addresses, note counts, the two
+   schedule lines and the runs. The list column takes what is left. */
+th, td.by, td.by *, td.hides .count, td.hides > span:not(.unreadable), td.when .line, .runs-text, td .add { white-space: nowrap; overflow-wrap: normal }
 td .primary { white-space: nowrap }
-.runs-text { white-space: nowrap }
-.bar { height: 4px; background: var(--rule); border-radius: 2px; margin-top: var(--s1); max-width: 9rem }
+td.what { width: 100% }
+td.by .ens { display: inline-block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom }
+th.pick, td.pick { width: 2.75rem; padding-right: var(--s2) }
+.tick { display: inline-flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; margin: -.7rem 0 0 -.7rem; cursor: pointer }
+input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); margin: 0; cursor: pointer }
+.copycat { display: block; color: var(--warn); font-weight: 600 }
+p.copycat { margin: 0 0 var(--s3) }
+.policy { display: block; margin-top: var(--s1) }
+.policy.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; text-overflow: ellipsis }
+.policy.whole { white-space: pre-wrap }
+button.more { min-height: 1.75rem; padding: 0; border: 0; background: none; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: .18em }
+@media (hover: hover) { button.more:hover { background: none; color: var(--ink) } }
+td .add { display: block; width: fit-content; padding: var(--s1) 0 }
+.selection { background: var(--tint); border-left: 3px solid var(--tint-edge); padding: var(--s3) var(--s4); margin: 0 0 var(--s3) }
+.sel-head { margin: 0 0 var(--s2) }
+.sel-head strong { margin-right: var(--s2) }
+.sel-line { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center }
+.sel-line pre { flex: 1 1 20rem; margin: 0; background: var(--paper) }
+.hint { display: block; color: var(--ink-soft); font-size: var(--t-small); margin-top: var(--s1) }
+.steps { margin: 0 0 var(--s2) }
+.steps li { margin: .3rem 0 }
+.bar { height: 4px; background: var(--rule); border-radius: 2px; margin-top: var(--s1); max-width: 9rem; display: block }
 .bar span { display: block; height: 100%; background: var(--accent); border-radius: 2px }
 .bar.low span { background: var(--warn-fill) }
 .frozen { color: var(--warn); font-weight: 600 }
@@ -101,7 +122,7 @@ input[type="text"], textarea { width: 100%; padding: .6rem .7rem; border: 1px so
   background: #fff; color: var(--ink); font-size: var(--t-body) }
 input[type="text"] { font-family: system-ui, sans-serif; min-height: 2.75rem }
 textarea { resize: vertical; font: var(--t-small)/1.6 system-ui, sans-serif }
-#list-brief { background: var(--tint); border-color: var(--tint-edge); min-height: 16rem }
+#list-brief { background: var(--tint); border-color: var(--tint-edge); min-height: 20rem }
 .brief-head { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s1); flex-wrap: wrap }
 .brief-head label { margin-right: auto }
 .err { color: var(--warn); font-size: var(--t-small); display: block }
@@ -115,13 +136,24 @@ textarea { resize: vertical; font: var(--t-small)/1.6 system-ui, sans-serif }
   body { padding-top: var(--s5) }
   h1 { font-size: 2.6rem }
   h2 { font-size: 1.6rem }
+  /* each list is a stacked card: tick and name, policy, schedule, runs with its bar and "add runs",
+     started by, hides, "use this list" */
   thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
   table, tbody, tr, td { display: block; width: 100% }
-  tr.list { border-bottom: 1px solid var(--rule); padding: var(--s3) 0 }
-  td { border: 0; padding: var(--s1) 0; text-align: left }
+  tr.list { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); border: 1px solid var(--rule); border-radius: .35rem;
+    padding: var(--s3) var(--s3) var(--s3) var(--s1); margin-top: var(--s3); background: #fff }
+  tr.list > td { grid-column: 1 / -1; width: auto }
+  tr.list > td.pick { grid-column: 1; grid-row: 1; padding: 0 }
+  tr.list > td.what { grid-column: 2; grid-row: 1; width: auto }
+  td { border: 0; padding: var(--s1) 0 var(--s1) var(--s2); text-align: left }
+  td.pick, th.pick { width: auto }
+  .tick { margin: -.5rem 0 0 0 }
   td:last-child { text-align: left; padding-top: var(--s2) }
   td[data-label]::before { content: attr(data-label) " "; color: var(--ink-soft) }
+  td.when[data-label]::before, td.runs[data-label]::before { display: block }
+  tr.use { border: 1px solid var(--rule); border-top: 0; border-radius: 0 0 .35rem .35rem }
   tr.use td { padding: var(--s3) }
+  tr.list:has(+ tr.use:not([hidden])) { border-radius: .35rem .35rem 0 0 }
 }
 @media (prefers-reduced-motion: no-preference) {
   button, .button { transition: background-color .15s }

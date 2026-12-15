@@ -27,7 +27,7 @@ const ALL = [frozen, live, low, other];
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" };
 const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: "127.0.0.1,localhost" } : undefined;
 
-/** @param {import("playwright").Page} page @param {{empty?: boolean, stallList?: boolean, stallDetail?: string, stallCollection?: boolean, collection?: () => any[], seen?: string[]}} o */
+/** @param {import("playwright").Page} page @param {{empty?: boolean, stallList?: boolean, stallDetail?: string, stallCollection?: boolean, collection?: () => any[], seen?: string[], details?: any[]}} o */
 async function prepare(page, o = {}) {
   await page.route(/^https:\/\/api\.imd\.fun\/schedules/, (route) => {
     const u = new URL(route.request().url());
@@ -35,7 +35,7 @@ async function prepare(page, o = {}) {
     if (u.pathname === "/schedules" && o.stallCollection) return; // never answers
     if (u.pathname === "/schedules") { const list = o.collection ? o.collection() : o.empty ? [other] : ALL; return route.fulfill({ headers: cors, json: { count: list.length, schedules: list } }); }
     if (o.stallDetail && u.pathname.endsWith(o.stallDetail)) return; // never answers
-    const s = ALL.find((x) => x.id === u.pathname.split("/")[2]);
+    const s = [...(o.details || []), ...ALL].find((x) => x.id === u.pathname.split("/")[2]);
     return s ? route.fulfill({ headers: cors, json: s }) : route.fulfill({ status: 404, headers: cors, body: "" });
   });
   await page.route((url) => url.href.startsWith(RAW) && !url.href.includes(TESTED), (route) => {
@@ -67,22 +67,24 @@ for (const width of [1280, 390, 320]) {
   /** @type {string[]} */ const errors = [];
   /** @type {string[]} */ const hosts = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text() + " " + (m.location().url || "")); });
   page.on("request", (r) => hosts.push(new URL(r.url()).hostname));
   await page.goto(server.url, { waitUntil: "load" });
   await page.locator("tr.list").first().waitFor({ timeout: 15000 });
   const rows = await page.locator("tr.list .name").allTextContents();
   expect(JSON.stringify(rows) === JSON.stringify(["calm notes", "low on runs", "frozen list"]), `${width}: only lists, running first: ${JSON.stringify(rows)}`);
-  expect(await page.locator("tr.list").first().locator(".sub").first().textContent() === "hide threats, doxxing, scams, illegal content and spam. <img src=x onerror=alert(1)>", `${width}: policy line shown as text`);
+  expect(await page.locator("tr.list").first().locator(".policy").textContent() === "hide threats, doxxing, scams, illegal content and spam.", `${width}: the policy's first sentence shown as text`);
+  await page.locator("tr.list").first().getByRole("button", { name: "more" }).click();
+  expect(await page.locator("tr.list").first().locator(".policy").textContent() === "hide threats, doxxing, scams, illegal content and spam. <img src=x onerror=alert(1)>", `${width}: "more" shows the whole policy as text, in place`);
   expect(await page.locator("img").count() === 0, `${width}: stranger text never becomes HTML`);
   expect((await page.locator("#list-6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4c").textContent() || "").includes("no runs left · frozen"), `${width}: frozen row says so`);
-  expect((await page.locator("#list-6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4c").textContent() || "").includes("every Monday at 10:00 Asia/Seoul"), `${width}: weekly cadence said in full`);
-  expect(await page.locator("#list-7f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4d .sub").first().textContent() === "Hide scams only.", `${width}: a policy heading on its own line shows the next line`);
+  expect((await page.locator("#list-6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4c").textContent() || "").includes("every Monday · 10:00 Asia/Seoul"), `${width}: weekly cadence said in full`);
+  expect(await page.locator("#list-7f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4d .policy").textContent() === "Hide scams only.", `${width}: a policy heading on its own line shows the next line`);
   expect(await page.locator("#list-7f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4d .bar.low").count() === 1, `${width}: under a quarter of runs left draws the orange bar`);
   const first = page.locator(`#list-${FIX.schedule.id}`);
   expect((await first.textContent() || "").includes("27 of 30 runs left"), `${width}: runs left`);
   await page.waitForFunction((id) => !(document.querySelector(`#list-${id}`)?.textContent || "").includes("counting"), FIX.schedule.id, { timeout: 20000 });
-  const hidesText = await first.locator("td").nth(4).textContent();
+  const hidesText = await first.locator("td.hides").textContent();
   expect(hidesText === "Hides: 3 notes" || hidesText === "3 notes", `${width}: hides count from the union of valid runs (live job 0acfbb02 hides 1, fixture runs 1-2 hide 2; run 3 fails sha-256): ${hidesText}`);
   await page.waitForFunction(() => /vitalik\.eth/.test(document.body.textContent || ""), null, { timeout: 15000 }).then(() => expect(true, `${width}: owner ENS name resolved`), () => expect(false, `${width}: owner ENS name resolved`));
   // use this list
@@ -176,6 +178,104 @@ if (!args.includes("--skip-stall")) {
   const c = await page.locator("#counts").textContent();
   expect(/list skipped/.test(c || ""), `stalled list: after ${Math.round((Date.now() - t0) / 1000)} s the line reads "${c}" and ${await page.locator("#notes p").count()} notes show`);
   await page.close();
+}
+
+
+// This job: add runs per row, the two schedule lines, started line, copycat names, the policy's first
+// sentence with "more", ticking several lists, names that never wrap, the refresh of a row that has
+// run since, and the stacked card at 390.
+for (const width of [1280, 390]) {
+  const ctx = await browser.newContext({ viewport: { width, height: 900 }, proxy });
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
+  const old = { ...live, createdAt: "2026-12-01T09:00:00.000Z" };
+  const trialPolicy = "Hide anything that threatens a person, shares a home address, phone number or private photo, links to a wallet drainer or a fake airdrop, sells illegal goods or repeats the same advertisement more than twice in one day, and keep every opinion, criticism, joke or rude word however sharp it is, because this is a trial of a long one-line policy";
+  const copy = { ...FIX.schedule, id: "9f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4f", createdAt: "2026-12-14T09:00:00.000Z",
+    input: { objective: "hidelist:  Calm Notes \npolicy. " + trialPolicy } };
+  const fz = { ...frozen, createdAt: "2026-11-20T09:00:00.000Z" };
+  let detailOld = { ...old };
+  /** @type {string[]} */ const seen = [];
+  /** @type {any[]} */ let coll = [old, copy, fz];
+  const page = await prepare(await ctx.newPage(), { collection: () => coll, seen, details: [copy, fz] });
+  // the detail of `old` is served from detailOld, so the test can make it run again
+  await page.route(new RegExp(`^https://api\\.imd\\.fun/schedules/${old.id}$`), (route) => route.fulfill({ headers: cors, json: detailOld }));
+  /** @type {string[]} */ const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(server.url, { waitUntil: "load" });
+  await page.locator("tr.list").first().waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => !Array.from(document.querySelectorAll("td.hides")).some((t) => /counting/.test(t.textContent || "")), null, { timeout: 20000 }).catch(() => {});
+  const row = (/** @type {string} */ id) => page.locator(`#list-${id}`);
+  // add runs
+  const adds = await page.locator("tr.list a.add").evaluateAll((as) => as.map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("target")]));
+  expect(adds.length === 3 && adds.every(([, h, t]) => /^https:\/\/explorer\.imd\.fun\/heartbeats\/[0-9a-f-]{36}$/.test(h || "") && t === "_blank"), `${width}: every row links "add runs" to its heartbeat page in a new tab: ${JSON.stringify(adds.map((a) => a[0]))}`);
+  expect(await row(fz.id).locator("a.add").textContent() === "add runs to restart ↗" && await row(old.id).locator("a.add").textContent() === "add runs ↗", `${width}: a frozen row reads "add runs to restart ↗"`);
+  const runsBox = await row(old.id).locator(".bar").boundingBox(), addBox = await row(old.id).locator("a.add").boundingBox();
+  expect(!!runsBox && !!addBox && addBox.y >= runsBox.y + runsBox.height - 1 && addBox.y - (runsBox.y + runsBox.height) < 12, `${width}: "add runs" sits directly under the runs bar`);
+  expect((await page.locator("#add-note").textContent()) === "Anyone can add runs to any list. It opens the list’s page on IMD; this page never asks for a wallet." && await page.locator("#add-note").isVisible(), `${width}: the line under the table`);
+  // schedule: two lines, no "exhausted"
+  const when = await page.locator("tr.list td.when").evaluateAll((tds) => tds.map((td) => Array.from(td.querySelectorAll(".line")).map((l) => ({ t: l.textContent, lines: Math.round(l.getBoundingClientRect().height / parseFloat(getComputedStyle(l).lineHeight)) }))));
+  expect(when.every((ls) => ls.length === 2 && ls.every((l) => l.lines === 1)), `${width}: schedule is one cadence line and one runs line: ${JSON.stringify(when.map((ls) => ls.map((l) => l.t)))}`);
+  expect(!/exhausted/.test(await page.locator("#lists-wrap").textContent() || "") && !/next|first in/.test(await row(fz.id).locator("td.when").textContent() || ""), `${width}: no "exhausted", and a frozen list has no next`);
+  expect(/^started 1 dec · \d+ runs? done$/.test(await row(old.id).locator(".started").textContent() || ""), `${width}: started line "${await row(old.id).locator(".started").textContent()}"`);
+  // copycats
+  expect(await row(copy.id).locator(".copycat").isVisible() && await row(old.id).locator(".copycat").isHidden() && await row(fz.id).locator(".copycat").isHidden()
+    && (await row(copy.id).locator(".name").textContent()) === "Calm Notes", `${width}: the later " Calm Notes " says "same name as an older list"; the oldest keeps the plain name; both stay`);
+  const warnColor = await row(copy.id).locator(".copycat").evaluate((e) => getComputedStyle(e).color);
+  expect(warnColor === "rgb(168, 72, 15)", `${width}: the warning is in the warning orange ${warnColor}`);
+  // policy clamp and "more"
+  const pol = row(copy.id).locator(".policy");
+  const lh = await pol.evaluate((e) => parseFloat(getComputedStyle(e).lineHeight));
+  const h1 = (await pol.boundingBox())?.height || 0;
+  await row(copy.id).getByRole("button", { name: "more" }).click();
+  const h2 = (await pol.boundingBox())?.height || 0;
+  expect(h1 <= lh * 2 + 1 && h2 > h1 && (await pol.textContent()) === trialPolicy, `${width}: a long one-line policy is two lines (${Math.round(h1)} px), "more" opens it in place (${Math.round(h2)} px)`);
+  await row(copy.id).getByRole("button", { name: "less" }).click();
+  // the panel of the copycat says so too
+  await row(copy.id).getByRole("button", { name: "Use this list" }).click();
+  expect(await page.locator(`#use-${copy.id} p.copycat`).isVisible(), `${width}: the copycat's panel says "same name as an older list"`);
+  await row(copy.id).getByRole("button", { name: "Close" }).click();
+  // names and short addresses never wrap
+  const by = await page.locator("tr.list td.by > span").evaluateAll((ss) => ss.map((s) => ({ t: s.textContent, h: s.getBoundingClientRect().height, lh: parseFloat(getComputedStyle(s).lineHeight) || 20 })));
+  expect(by.every((b) => b.h < b.lh * 1.5), `${width}: "started by" stays on one line: ${JSON.stringify(by.map((b) => b.t))}`);
+  // ticking several lists
+  const ticks = page.locator("tr.list td.pick input");
+  await ticks.nth(0).check();
+  expect(await page.locator("#selection").isHidden(), `${width}: one tick shows nothing`);
+  await ticks.nth(2).check();
+  const ids = await page.locator("tr.list").evaluateAll((trs) => trs.map((t) => t.id.slice(5)));
+  const line = await page.locator("#sel-line").textContent();
+  expect(await page.locator("#selection").isVisible() && await page.locator("#sel-count").textContent() === "2 lists selected"
+    && line === `<script src="https://hidelists.imd.site/hidelists.js" data-lists="${ids[0]}, ${ids[2]}"></script>`, `${width}: two ticks: "2 lists selected" and ${line}`);
+  expect((await page.locator("#selection").textContent() || "").includes("A note is hidden if any of these lists hides it."), `${width}: the selection note`);
+  await page.locator("#sel-copy").click();
+  await page.waitForTimeout(200);
+  const copied = await page.evaluate(() => navigator.clipboard.readText().catch(() => ""));
+  expect(copied === line || /Select and copy/.test(await page.locator("#sel-status").textContent() || ""), `${width}: copy: "${await page.locator("#sel-status").textContent()}"`);
+  if (width === 1280) await page.screenshot({ path: join(out, "job-1280.png"), fullPage: false });
+  // the stacked card at 390: name, policy, schedule, runs with bar and add runs, started by, hides, use this list
+  if (width === 390) {
+    const ys = await row(old.id).evaluate((tr) => [".name", ".policy", "td.when", "td.runs .bar", "td.runs a.add", "td.by", "td.hides", "td.act button"].map((q) => tr.querySelector(q)?.getBoundingClientRect().top ?? -1));
+    expect(ys.every((y, i) => y >= 0 && (i === 0 || y > ys[i - 1])), `390: the card is stacked in order ${JSON.stringify(ys.map(Math.round))}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0, "390: no horizontal scroll with the selection line shown");
+    await row(old.id).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: join(out, "job-390.png"), fullPage: true });
+  }
+  // a refresh after the list ran again: its hide count and report link are read again; the open panel stays open
+  await row(old.id).getByRole("button", { name: "Use this list" }).click();
+  await page.locator(`#use-${old.id}`).getByLabel("Holders only").check();
+  await page.waitForFunction((id) => /Newest report/.test(document.querySelector(`#use-${id}`)?.textContent || ""), old.id, { timeout: 15000 }).catch(() => {});
+  const before = await row(old.id).locator("td.hides").textContent();
+  const detailReads = seen.filter((x) => x === `/schedules/${old.id}`).length;
+  detailOld = { ...old, lastRunAt: "2026-12-15T11:00:00.000Z", latest: [FIX.schedule.latest.find((/** @type {any} */ r) => r.seq === 1)] };
+  coll = [{ ...old, lastRunAt: "2026-12-15T11:00:00.000Z" }, copy, fz];
+  await page.waitForTimeout(5200);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForFunction(([id, b]) => { const t = document.querySelector(`#list-${id} td.hides`)?.textContent || ""; return t !== b && !/counting/.test(t); }, [old.id, before || ""], { timeout: 15000 }).catch(() => {});
+  const after = await row(old.id).locator("td.hides").textContent();
+  const reportHref = await page.locator(`#use-${old.id} a`, { hasText: "Newest report" }).first().getAttribute("href").catch(() => null);
+  expect(before !== after && /1 note/.test(after || "") && await page.locator(`#use-${old.id}`).isVisible() && await page.locator(`#use-${old.id}`).getByLabel("Holders only").isChecked()
+    && /aaaaaaaa|1111/.test(reportHref || ""), `${width}: refresh after a new run: hides "${before}" -> "${after}", report ${reportHref}, panel still open with its choice`);
+  expect(errors.length === 0, `${width}: no page errors ${JSON.stringify(errors)}`);
+  await ctx.close();
 }
 
 // Review round 3. A new list shows up after the visitor comes back from IMD's report form, with no reload.

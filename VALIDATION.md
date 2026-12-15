@@ -1,4 +1,74 @@
-# VALIDATION: heartbeat redesign of hidelists.imd.site
+# VALIDATION: hidelists.imd.site
+
+## This pass (2026-12-15): add runs, schedule lines, copycats, several lists, the 10-minute copy, the hidelist.json brief
+
+Scope is the requester's list only (see README "This pass"). Every point was implemented; none was left out.
+The stack stays plain HTML/CSS/JS copied to `dist/` by `scripts/build.mjs` (the existing project's stack; no Vite).
+
+### Commands and results (final source, then `npm run build`)
+
+| Command | Result |
+| --- | --- |
+| `npm ci` | installed from the lockfile |
+| `npm run build` | passed: 8 files, 126,506 bytes; pins and relative links checked |
+| `npm run typecheck` (`tsc --noEmit -p .`, covers `site/hidelists.js`, `scripts/`, `tests/`) | exit 0 |
+| `npm test` | 47 of 47 passed (12 in `tests/hidelists.test.mjs` + the 35 it imports from `tests/heartbeat.test.mjs`) |
+| `node --test tests/heartbeat.test.mjs` | 35 of 35 passed (31 earlier + 4 new) |
+| `node --test test/*.test.mjs` | 49 of 49 passed |
+| `node tests/browser.mjs --out test/scratch/shots` (Chromium headless shell 1259, full run including the stall cases) | 128 passed, 2 failed, see below |
+| `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | 16 of 16 passed (against live api.imd.fun data) |
+
+New unit tests (`tests/heartbeat.test.mjs`):
+- the merged heartbeat result is stored under `hidelists:heartbeat:<id>` and the next load makes **no** heartbeat request,
+  gives the same hides and `checked`, and `check()` answers as before; file lists are not stored and are fetched as before;
+- a copy older than 10 minutes, dated in the future, unparsable, or for another id is ignored; `heartbeat(id, true)` reads
+  again; a `sessionStorage` that throws on every call, and no `sessionStorage` at all, still read the list;
+- the create form's brief equals the requested text word for word, for a sample name and policy;
+- the table lines: "every day · 09:00 UTC", "every Monday · 10:00 Asia/Seoul", "last ran 42 min ago · next in 11 h",
+  "not run yet · first in 11 h", a frozen list with no next and no "exhausted", "started 15 dec · 2 runs done", first sentence.
+- The fixture timer (`tests/heartbeat.test.mjs:30`) now returns `Number(setTimeout(...))` and has no `unref()`; the stalled-list
+  tests (deadline at 70 ms) all ran and passed.
+
+New browser checks (`tests/browser.mjs`, block "This job", at 1280 and 390, fixture lists incl. a copycat " Calm Notes " and a
+long one-line "trial"-style policy), all passed at both widths:
+every row has "add runs ↗" to `explorer.imd.fun/heartbeats/<id>` with `target=_blank`, the frozen row reads "add runs to restart ↗",
+the link sits directly under the bar (< 12 px), the line under the table; each schedule cell is two lines of one rendered line
+each; no "exhausted" and no "next" on the frozen row; the started line; the copycat line only on the later list, colour
+`rgb(168, 72, 15)`, and in its panel; the long policy renders at 45 px (two lines) and "more" opens it in place (470 px at 1280,
+224 px at 390); "started by" spans (including the live-resolved `vitalik.eth`) are one line; one tick shows nothing, two show
+"2 lists selected" with `data-lists="<id1>, <id3>"` and the note; Copy line reported "Copied." and the clipboard held the line;
+at 390 the card's parts are stacked in the requested order with no horizontal scroll; after the collection reports a new
+`lastRunAt`, the row's hides went "3 notes" → "1 note", the open panel's "Newest report" link moved to the new run, and the
+panel stayed open with "Holders only" still checked; no page errors.
+Earlier assertions were updated for the new structure (policy first sentence + "more", "every Monday · 10:00 Asia/Seoul",
+`td.hides`) and console errors now carry their URL.
+
+The two failures are not this page's: `ethereum-rpc.publicnode.com` answered 403 and `eth.drpc.org` 429 to this machine.
+That fails "390: no console errors" and the "stalled list" case, which needs the live example thread from those RPCs
+("Could not read the thread. Reload to try again."). An earlier run of the same suite had passed that console check at 390.
+
+### Better Interface review of this pass (six domains)
+
+Coverage: the guide's without-a-browser checks were run on the changed source, and rendered checks were done with Playwright
+screenshots at 1280 and 390 (`test/scratch/shots/`, `test/scratch/taste/shots/`), which I looked at. No screen reader session,
+no native 200% zoom, no WebKit/Firefox.
+
+| Domain | Finding (file:line) | Fix / state |
+| --- | --- | --- |
+| Accessibility | Several identical "add runs ↗" links would be indistinguishable in a links list (`site/app.js:256`) | each has an accessible name that starts with its visible text: "Add runs to <name> on IMD (opens in a new tab)" |
+| Accessibility | Row checkboxes need names (`site/app.js:215`); "more" needs state (`site/app.js:229`) | "Select <name>"; `aria-expanded` + `aria-controls`, text flips to "less" |
+| Accessibility | The selection line appears silently (`site/index.html:32`) | `aria-live="polite"` on the count line; copy result in a `role=status` span |
+| Accessibility | Copycat warning must not rely on colour | it is words ("same name as an older list"), colour is extra |
+| Layout | First 1280 render squeezed the list column to ~140 px once schedule/runs/by stopped wrapping (`site/style.css:19`) | page max width 64rem → 72rem; `td.what { width: 100% }` (`site/style.css:79`) |
+| Layout | At 390 the frozen row put "add runs to restart ↗" beside "no runs left · frozen" (`site/style.css:91`) | the link is `display: block; width: fit-content`, always under the bar/text |
+| Writing | The steps were a run-on sentence | numbered list of six steps (`site/index.html:67`); hint under the policy box (`site/index.html:65`) |
+| Typography | No new sizes: new text uses `--t-small`/`--t-body`; probe: 4 sizes used more than once at 390 and 1440 | none needed |
+| Colors | Warning text uses `--warn` `#a8480f`, not the lighter bar orange `--warn-fill` (`site/style.css:84`) | probe: all measured text meets 4.5:1 |
+| UI | "more" is a text button (`site/style.css:89`, 28 px tall), checkbox inside a 44 px label (`site/style.css:82`) | probe `targets`: all controls ≥ 24 px or spaced; 6 under the comfortable 44 px (text buttons/links), reported only |
+
+Remaining limitations: the two-line clamp uses `line-clamp` (with the `-webkit-` form), so the cut sentence ends in an ellipsis;
+"more" is shown when the first sentence is shorter than the policy or longer than 40 characters (a sentence of 40 characters
+fits on two lines of the narrowest card, about 28 characters a line at 320 px), so a sentence the clamp cuts always has "more".
 
 ## Scope and assumptions
 

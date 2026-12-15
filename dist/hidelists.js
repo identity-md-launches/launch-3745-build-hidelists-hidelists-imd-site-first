@@ -216,8 +216,45 @@
   // Reads a heartbeat list: its schedule, then the union of its 7 newest valid runs, all within one
   // 12 second deadline. "checked" is the highest any of them reached. Unfinished, missing and
   // invalid runs are skipped. The result also names the newest published report, counted or not.
-  function heartbeat(id) {
+  // Each heartbeat list's merged result is remembered for 10 minutes in sessionStorage, keyed by
+  // its id, so the next page load in this tab reads it instead of the 7 newest runs again (about 15
+  // requests per list). Storage can be missing, full or refused: every use is inside try/catch, with
+  // an in-memory copy as the fallback. A stale or unreadable copy is ignored. File lists are not kept.
+  var KEEP = 10 * 60 * 1000, KEY = "hidelists:heartbeat:", kept = Object.create(null);
+  function keepList(id, l) {
+    var rec = { at: Date.now(), list: l };
+    kept[id] = rec;
+    try { G.sessionStorage.setItem(KEY + id, JSON.stringify(rec)); } catch (e) { /* the in-memory copy stays */ }
+  }
+  function keptList(id) {
+    var rec = null;
+    try { var raw = G.sessionStorage.getItem(KEY + id); if (raw) rec = JSON.parse(raw); } catch (e) { rec = null; }
+    if (!usable(id, rec)) rec = kept[id];
+    if (!usable(id, rec)) return null;
+    var l = rec.list, hides = Object.create(null);
+    Object.keys(l.hides).forEach(function (ref) {
+      if (REASONS.indexOf(l.hides[ref]) >= 0) hides[ref] = l.hides[ref];
+    });
+    var sources = l.sources.filter(function (src) {
+      return src && typeof src === "object" && typeof src.kind === "string" && typeof src.chain === "string" &&
+        typeof src.contract === "string" && typeof src.checked === "number" && Number.isSafeInteger(src.checked);
+    });
+    return Object.assign({}, l, { hides: hides, sources: sources });
+  }
+  function usable(id, rec) {
+    if (!rec || typeof rec !== "object" || typeof rec.at !== "number") return false;
+    var age = Date.now() - rec.at, l = rec.list;
+    return age >= 0 && age < KEEP && !!l && typeof l === "object" && l.url === id && l.heartbeat === true &&
+      !!l.hides && typeof l.hides === "object" && Array.isArray(l.sources) && Array.isArray(l.runs) && Array.isArray(l.used);
+  }
+  // `fresh` (optional) skips the remembered copy: the page passes it when a list has run since.
+  function heartbeat(id, fresh) {
     id = str(id).trim().toLowerCase();
+    if (fresh) { delete beats[id]; delete kept[id]; try { G.sessionStorage.removeItem(KEY + id); } catch (e) { /* none kept */ } }
+    if (!beats[id]) {
+      var hit = keptList(id);
+      if (hit) beats[id] = Promise.resolve(hit);
+    }
     if (!beats[id] && !canVerify()) {
       // Unreadable, not empty: data-fallback decides (hold holds every note, show skips the list).
       var no = Promise.reject(new Error("sha-256 unavailable: reports cannot be verified"));
@@ -252,7 +289,7 @@
             detail: s,
           };
         });
-      }));
+      }).then(function (l) { keepList(id, l); return l; }));
       beats[id].catch(function () { delete beats[id]; });
     }
     return beats[id];
