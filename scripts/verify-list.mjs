@@ -1,23 +1,60 @@
 // @ts-check
 // Rechecks lists/example.json against Ethereum: reads the Sidenotes contract's own thread and finds
 // the newest kind 0 note starting "test note for hidelists" at or before the list's checked block.
-// node scripts/verify-list.mjs [--rpc https://ethereum-rpc.publicnode.com]
+// node scripts/verify-list.mjs [--rpc url]...
+// Each call tries the page's two public RPCs in order, PublicNode then dRPC, and moves on when one fails,
+// errors or gives an answer the page would not accept. Each --rpc replaces that list, in the order given.
 import { readFile } from "node:fs/promises";
 import { CONTRACT, listProblems } from "./pinned.mjs";
 
 const args = process.argv.slice(2);
-const RPC = args.includes("--rpc") ? args[args.indexOf("--rpc") + 1] : "https://ethereum-rpc.publicnode.com";
+/** The same two public RPCs as site/index.html, in the same order. */
+const PUBLIC_RPCS = ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"];
+const given = args.flatMap((a, i) => (a === "--rpc" && args[i + 1] ? [args[i + 1]] : []));
+const RPCS = given.length ? given : PUBLIC_RPCS;
 // keccak256("eip155:1:" + contract) and the Note event topic, as in site/index.html.
 const HASH = "0x1f8585e42b6b597b0c8ebe77dd71e5418e69d35d16656f7983947ff241a84001";
 const TOPIC = "0x94d608d7839641065dab138f6f1de153b120f8e2ab086f1b58f7a91c50e0197c";
 const PREFIX = "test note for hidelists";
 
+/**
+ * Why an answer is not usable, as the page judges it; empty when it is.
+ * @param {string} method @param {any} result
+ */
+function unusable(method, result) {
+  if (result == null) return "no result";
+  if (method === "eth_blockNumber") return typeof result === "string" && /^0x[0-9a-f]+$/i.test(result) ? "" : "bad block number";
+  if (method === "eth_call") {
+    // target(bytes32) returns three ABI words. Empty bytes do not prove an empty thread.
+    if (typeof result !== "string" || !/^0x[0-9a-f]{192}$/i.test(result)) return "not three ABI words";
+    const [first, last, count] = (result.slice(2).match(/.{64}/g) || []).map((w) => Number("0x" + w));
+    if (![first, last, count].every(Number.isSafeInteger) || first > last || (!first && (last || count))) return "inconsistent target words";
+  }
+  // Every block linked by last or previous must contain a matching event.
+  if (method === "eth_getLogs" && (!Array.isArray(result) || !result.length)) return "no logs at a linked block";
+  return "";
+}
+
 /** @param {string} method @param {unknown[]} params @returns {Promise<any>} */
 async function rpc(method, params) {
-  const r = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-  const j = await r.json();
-  if (j.error) throw new Error(`${method}: ${JSON.stringify(j.error)}`);
-  return j.result;
+  /** @type {string[]} */ const failures = [];
+  for (const url of RPCS) {
+    let why;
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: AbortSignal.timeout(12000) });
+      if (!r.ok) why = `HTTP ${r.status}`;
+      else {
+        const j = await r.json();
+        why = j.error ? `error ${JSON.stringify(j.error)}` : unusable(method, j.result);
+        if (!why) return j.result;
+      }
+    } catch (e) {
+      why = e instanceof Error ? e.message : String(e);
+    }
+    failures.push(`${url}: ${why}`);
+    console.error(`${method} via ${url} failed (${why})${url === RPCS.at(-1) ? "" : ", trying the next RPC"}`);
+  }
+  throw new Error(`${method}: every RPC failed\n  ${failures.join("\n  ")}`);
 }
 /** @param {any} log */
 function decode(log) {

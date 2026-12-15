@@ -1,18 +1,7 @@
-/*! hidelists.js 1 - one file, no dependencies.
- * Public lists of onchain messages to hide. Each site chooses its lists and its own rules;
- * nothing onchain changes. Add it with:
- *   <script src="hidelists.js" data-lists="/lists/example.json" defer></script>
- * Settings (attributes on this script tag):
- *   data-lists   list URLs, comma separated. Hidden if any list hides it; reviewed once any list
- *                has checked past its block.
- *   data-tokens  optional ERC-20 or NFT contracts on Ethereum whose holders count, each with an
- *                optional minimum in whole tokens: "0xabc...:1, 0xdef..." (none: any balance).
- *   data-show    "all" (default): everything until a list hides it. "holders-first": holders at
- *                once, others after review. "holders-only": only holders. A list's hide wins always.
- * API: hidelists.check(ref, author, block[, contract]) -> Promise<{action: "show"|"hide", reason}>
- *      hidelists.line(answers) -> one line of counts for what is not shown, or "".
- * It calls only the lists, a public RPC and imd's public schedule status. No analytics, no wallet,
- * no transaction, no shown balance. List and note text is set as text, never as HTML.
+/*! hidelists.js v1. Load before sidenotes.js.
+ * Settings on this script tag are data-lists, data-tokens and data-show.
+ * check(ref, author, block[, emitter]) returns a Promise for {action, reason}.
+ * line(answers) formats counts. drawRuns(host) displays schedule links.
  */
 (function (G) {
   "use strict";
@@ -56,9 +45,9 @@
     if (!j || typeof j !== "object" || j.hidelists !== 1 || !Array.isArray(j.entries)) return null;
     var sources = (Array.isArray(j.sources) ? j.sources : []).filter(function (s) { return s && typeof s === "object"; }).map(function (s) {
       var c = Number(s.checked);
-      return { kind: str(s.kind), chain: chainOf(s.chain), contract: str(s.contract).toLowerCase(), checked: isFinite(c) ? c : -1 };
+      return { kind: str(s.kind), chain: chainOf(s.chain), contract: str(s.contract).toLowerCase(), checked: s.checked != null && Number.isSafeInteger(c) && c >= 0 ? c : -1 };
     });
-    var hides = {};
+    var hides = Object.create(null);
     j.entries.forEach(function (e) {
       if (!e || typeof e !== "object" || e.action !== "hide" || REASONS.indexOf(e.reason) < 0) return;
       var ref = str(e.ref).trim().toLowerCase();
@@ -72,7 +61,7 @@
     loaded = Promise.all(settings.lists.map(function (url) {
       return Promise.resolve().then(function () { return G.fetch(url, { cache: "no-cache" }); })
         .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-        .then(function (j) { return normList(url, j); }, function () { return null; })
+        .then(function (j) { return normList(url, j); }).catch(function () { return null; })
         .then(function (l) { return { url: url, list: l }; });
     })).then(function (rs) {
       state = { lists: [], skipped: [] };
@@ -86,74 +75,123 @@
   // eip155:1:<contract>/<note id>  or  eip155:<chain>:tx:<hash>#<log index>
   function parseRef(ref, contract) {
     ref = str(ref).trim().toLowerCase();
-    var m = /^eip155:(\d+):tx:(0x[0-9a-f]+)#(\d+)$/.exec(ref);
-    if (m) return { ref: ref, chain: m[1], contract: ADDR.test(str(contract).toLowerCase()) ? str(contract).toLowerCase() : "" };
+    var m = /^eip155:(\d+):tx:(0x[0-9a-f]{64})#(\d+)$/.exec(ref);
+    if (m) return { ref, kind: "events", chain: m[1], tx: m[2], index: Number(m[3]), contract: str(contract).trim().toLowerCase() };
     m = /^eip155:(\d+):(0x[0-9a-f]{40})\/(.+)$/.exec(ref);
-    if (m) return { ref: ref, chain: m[1], contract: m[2] };
-    return { ref: ref, chain: "", contract: "" };
-  }
-  function reviewed(lists, p, block) {
-    var b = Number(block);
-    if (!p.chain || !isFinite(b)) return false;
-    return lists.some(function (l) {
-      return l.sources.some(function (s) {
-        return s.chain === p.chain && (!p.contract || s.contract === p.contract) && s.checked >= b;
-      });
-    });
+    return m ? { ref, kind: "sidenotes", chain: m[1], contract: m[2] } : { ref };
   }
 
-  // ---- Holders: balanceOf and decimals by eth_call ----
-  function rpc(method, params) {
-    var i = 0;
-    function attempt() {
-      return Promise.resolve().then(function () {
-        return G.fetch(RPCS[i], { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: method, params: params }) });
-      }).then(function (r) { if (!r.ok) throw new Error("RPC " + r.status); return r.json(); })
-        .then(function (j) { if (!j || j.error) throw new Error("RPC error"); return j.result; })
-        .catch(function (e) { if (++i < RPCS.length) return attempt(); throw e; });
-    }
-    return attempt();
+  // An event ref contains no address. Look up the exact Ethereum log only if
+  // a review could apply. Other chains need a caller-supplied emitter.
+  function reviewed(lists, p, block) {
+    const b = Number(block);
+    if (!p.chain || block == null || !Number.isSafeInteger(b) || b < 0) return false;
+    const sources = lists.flatMap(l => l.sources).filter(s =>
+      s.kind === p.kind && s.chain === p.chain && s.checked >= b && ADDR.test(s.contract));
+    if (!sources.length) return false;
+    const matches = address => sources.some(s => s.contract === address);
+    if (p.contract) return matches(p.contract);
+    if (!p.tx || p.chain !== "1" || !Number.isSafeInteger(p.index)) return false;
+    return rpc("eth_getTransactionReceipt", [p.tx], receipt => {
+      if (str(receipt.transactionHash).toLowerCase() !== p.tx || Number(receipt.blockNumber) !== b)
+        throw new Error("Wrong receipt");
+      const log = receipt.logs.find(l => !l.removed && l.logIndex != null && Number(l.logIndex) === p.index);
+      if (!log || !ADDR.test(str(log.address).toLowerCase())) throw new Error("Missing event");
+      return matches(log.address.toLowerCase());
+    }).catch(() => false);
   }
-  function uint(hex) { hex = str(hex); if (!/^0x[0-9a-f]+$/i.test(hex)) throw new Error("bad result"); return BigInt(hex.slice(0, 66)); }
-  var decimalsCache = {}, holderCache = {};
+
+  // A slow provider must not hold up the next one, even during JSON decoding.
+  async function rpc(method, params, decode) {
+    for (const url of RPCS) {
+      const controller = G.AbortController && new G.AbortController();
+      let timer;
+      try {
+        const request = G.fetch(url, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+          signal: controller && controller.signal
+        }).then(r => {
+          if (!r.ok) throw new Error("RPC " + r.status);
+          return r.json();
+        });
+        const deadline = new Promise((_, reject) => {
+          if (!G.setTimeout) return;
+          timer = G.setTimeout(() => {
+            if (controller) controller.abort();
+            reject(new Error("RPC timeout"));
+          }, 12000);
+          if (timer && timer.unref) timer.unref();
+        });
+        const reply = await Promise.race([request, deadline]);
+        if (!reply || reply.error || reply.result == null) continue;
+        return (decode || uint)(reply.result);
+      } catch {
+        // Try the same read on the next provider.
+      } finally {
+        if (G.clearTimeout) G.clearTimeout(timer);
+      }
+    }
+    throw new Error("RPC unavailable");
+  }
+  // One ABI word: exactly 32 bytes of hex. Anything else ("0x", short, long, not hex) is malformed.
+  function uint(hex) { hex = str(hex); if (!/^0x[0-9a-f]{64}$/i.test(hex)) throw new Error("bad result"); return BigInt(hex); }
+  var decimalsCache = {}, inFlight = new Map();
+  // decimals() of an ERC-20, or 0 for a contract positively identified as ERC-721 by ERC-165.
+  // A transport failure or malformed result is never read as 0 decimals: the scale stays unknown,
+  // the promise rejects and the minimum is not met (fail closed). Unknown is not cached.
+  var ERC165 = "0x01ffc9a7", ERC721_ID = "80ac58cd";
   function decimals(token) {
     if (!decimalsCache[token]) decimalsCache[token] = rpc("eth_call", [{ to: token, data: "0x313ce567" }, "latest"])
-      .then(function (r) { var d = uint(r); return d > BigInt(255) ? BigInt(0) : d; }, function () { return BigInt(0); })
-      .catch(function () { return BigInt(0); });
+      .then(function (d) { if (d > BigInt(255)) throw new Error("bad decimals"); return d; })
+      .catch(function () {
+        return rpc("eth_call", [{ to: token, data: ERC165 + ERC721_ID.padEnd(64, "0") }, "latest"]).then(function (r) {
+          if (r === BigInt(1)) return BigInt(0);
+          throw new Error("decimals unknown");
+        });
+      })
+      .catch(function (e) { delete decimalsCache[token]; throw e; });
     return decimalsCache[token];
   }
   function holds(token, author) {
     var data = "0x70a08231" + author.slice(2).padStart(64, "0");
-    return rpc("eth_call", [{ to: token.contract, data: data }, "latest"]).then(function (r) {
-      var bal = uint(r);
-      if (token.min === BigInt(0)) return bal > BigInt(0);
+    return rpc("eth_call", [{ to: token.contract, data: data }, "latest"]).then(function (bal) {
+      if (bal === BigInt(0)) return false;
+      if (token.min === BigInt(0)) return true; // no minimum: any positive balance, no decimals needed
       return decimals(token.contract).then(function (d) { return bal >= token.min * (BigInt(10) ** d); });
     }).catch(function () { return false; });
+  }
+  // Accept the first positive answer without waiting for slower alternatives.
+  function anyTrue(reads) {
+    return Promise.any(reads.map(async read => {
+      if (await read) return true;
+      throw new Error("No match");
+    })).catch(() => false);
   }
   function isHolder(author) {
     author = str(author).trim().toLowerCase();
     if (!ADDR.test(author) || !settings.tokens.length) return Promise.resolve(false);
-    if (!holderCache[author]) holderCache[author] = Promise.all(settings.tokens.map(function (t) { return holds(t, author); }))
-      .then(function (rs) { return rs.some(Boolean); });
-    return holderCache[author];
+    if (!inFlight.has(author)) {
+      const active = anyTrue(settings.tokens.map(t => holds(t, author)));
+      inFlight.set(author, active.finally(() => inFlight.delete(author)));
+    }
+    return inFlight.get(author);
   }
 
-  // ---- check ----
-  function check(ref, author, block, contract) {
-    return load().then(function (st) {
-      var p = parseRef(ref, contract);
-      for (var i = 0; i < st.lists.length; i++) {
-        var r = st.lists[i].hides[p.ref];
-        if (r) return { action: "hide", reason: r };
-      }
-      if (settings.show === "all") return { action: "show", reason: "" };
-      var rev = reviewed(st.lists, p, block);
-      return isHolder(author).then(function (h) {
-        if (h) return { action: "show", reason: "" };
-        if (settings.show === "holders-only") return { action: "hide", reason: "not a holder" };
-        return rev ? { action: "show", reason: "" } : { action: "hide", reason: "waiting for review" };
-      });
-    });
+  async function check(ref, author, block, contract) {
+    const st = await load();
+    const p = parseRef(ref, contract);
+    for (const list of st.lists) {
+      const reason = list.hides[p.ref];
+      if (reason) return { action: "hide", reason };
+    }
+    const show = { action: "show", reason: "" };
+    if (settings.show === "all") return show;
+    if (settings.show === "holders-only")
+      return await isHolder(author) ? show : { action: "hide", reason: "not a holder" };
+    const review = reviewed(st.lists, p, block);
+    if (review === true || await anyTrue([review, isHolder(author)])) return show;
+    return { action: "hide", reason: "waiting for review" };
   }
 
   // ---- line: one line of counts, no reveal ----
@@ -184,9 +222,10 @@
   }
   var runsCache = {};
   function runsLeft(id) {
-    if (!runsCache[id]) runsCache[id] = Promise.resolve().then(function () { return G.fetch(SCHEDULES + id); })
+    if (!runsCache[id]) runsCache[id] = Promise.resolve().then(function () { return G.fetch(SCHEDULES + id, G.AbortSignal?.timeout ? { signal: G.AbortSignal.timeout(12000) } : {}); })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then(function (j) { var n = j && j.runs && Number(j.runs.remaining); return isFinite(n) && n >= 0 ? Math.floor(n) : null; })
+      // Only a whole number >= 0 counts; missing, null, strings, fractions and the rest are unknown.
+      .then(function (j) { var n = j && typeof j === "object" && j.runs && typeof j.runs === "object" ? j.runs.remaining : null; return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null; })
       .catch(function () { return null; });
     return runsCache[id];
   }
@@ -196,69 +235,166 @@
     root.__hidelistsNote = p;
     if (root.parentNode) root.parentNode.insertBefore(p, root.nextSibling);
   }
+  // A thread element found before sidenotes.js has set it up is masked (hidden) until it can be
+  // wrapped, so nothing unfiltered is drawn in between. Its prior "hidden" value is kept and put back
+  // on success, or after the bounded wait together with the unfiltered-thread line.
+  function mask(root) {
+    if (root.__hidelistsMask) return;
+    root.__hidelistsMask = { prior: root.hidden };
+    root.hidden = true;
+  }
+  function unmask(root) {
+    var m = root.__hidelistsMask;
+    if (!m) return;
+    root.__hidelistsMask = null;
+    root.hidden = m.prior;
+  }
+  function authorRemoved(all) {
+    var byId = {}, out = {};
+    all.forEach(function (n) { byId[n.id] = n; });
+    all.forEach(function (n) { if (n.kind === 2 && byId[n.parent] && byId[n.parent].author === n.author) out[n.parent] = 1; });
+    return out;
+  }
   function wrap(root) {
     var t = root.__sidenotes;
-    if (!t || t.__hidelists) return !!t;
-    if (!Array.isArray(t.notes) || typeof t.render !== "function") { noWayIn(root); return true; }
-    var orig = t.render, answers = {}, pending = {};
+    if (!t) return false;
+    if (t.__hidelists) { unmask(root); return true; }
+    if (!Array.isArray(t.notes) || typeof t.render !== "function") { unmask(root); noWayIn(root); return true; }
+    var orig = t.render, answers = {}, pending = {}, queued = false;
     var box = el("div"); box.className = "hl-line";
     var counts = el("p"); box.appendChild(counts);
     var runs = el("p"); box.appendChild(runs);
     var contract = sidenotesContract();
     t.__hidelists = true;
+    // A render from Sidenotes can bring new messages or changed holdings.
+    // Our own partial redraws reuse the answers from that render.
     t.render = function () {
-      var self = this, all = this.notes, need = 0;
-      all.forEach(function (n) {
-        if (n.kind !== 0 || answers[n.id] || pending[n.id]) return;
-        need++; pending[n.id] = true;
-        check(noteRef(contract, n.id), n.author, n.block).then(function (a) { answers[n.id] = a; }, function () {
-          answers[n.id] = { action: "hide", reason: "waiting for review" };
-        }).then(function () { delete pending[n.id]; if (!Object.keys(pending).length) self.render(); });
-      });
-      // Only notes check() shows are drawn; likes and the author's own hides pass through.
-      this.notes = all.filter(function (n) { return n.kind !== 0 || (answers[n.id] && answers[n.id].action === "show"); });
-      try { orig.apply(this, arguments); } finally { this.notes = all; }
-      // Count only what the lists keep from view: a note its own author hid (kind 2 from the same
-      // author, as sidenotes.js reads it) is not drawn either way and is not counted.
-      var byId = {}, authorHid = {};
-      all.forEach(function (n) { byId[n.id] = n; });
-      all.forEach(function (n) { if (n.kind === 2 && byId[n.parent] && byId[n.parent].author === n.author) authorHid[n.parent] = 1; });
-      var shown = all.filter(function (n) { return n.kind === 0 && answers[n.id] && !authorHid[n.id]; }).map(function (n) { return answers[n.id]; });
-      var waiting = Object.keys(pending).length;
-      counts.textContent = line(shown) || (waiting ? "Checking " + waiting + (waiting === 1 ? " note" : " notes") + " against the lists." : "");
-      if (!box.parentNode || box.parentNode !== root) root.insertBefore(box, this.paging && this.paging.parentNode === root ? this.paging : null);
-      drawRuns(runs);
+      if (settings.show !== "all") answers = {};
+      paint();
     };
+    function settle(id, answer) {
+      delete pending[id];
+      answers[id] = answer;
+      if (queued) return;
+      queued = true;
+      Promise.resolve().then(() => { queued = false; paint(); });
+    }
+    function paint() {
+      const all = t.notes;
+      const removed = authorRemoved(all);
+      const decided = [];
+      let waiting = 0;
+      const visible = all.filter(n => {
+        if (n.kind !== 0) return true;
+        if (removed[n.id]) return false;
+        if (answers[n.id]) {
+          decided.push(answers[n.id]);
+          return answers[n.id].action === "show";
+        }
+        waiting++;
+        if (!pending[n.id]) {
+          pending[n.id] = true;
+          check(noteRef(contract, n.id), n.author, n.block).then(
+            answer => settle(n.id, answer),
+            () => settle(n.id, { action: "hide", reason: "waiting for review" })
+          );
+        }
+        return false;
+      });
+      t.notes = visible;
+      try { orig.call(t); } finally { t.notes = all; }
+      const progress = waiting ? "Checking " + waiting + (waiting === 1 ? " note" : " notes") + " against the lists." : "";
+      counts.textContent = [line(decided), progress].filter(Boolean).join(" · ");
+      if (box.parentNode !== root) root.insertBefore(box, t.paging && t.paging.parentNode === root ? t.paging : null);
+    }
     t.render();
+    drawRuns(runs);
+    const warning = root.__hidelistsNote;
+    if (warning) {
+      if (warning.parentNode) warning.parentNode.removeChild(warning);
+      delete root.__hidelistsNote;
+    }
+    unmask(root);
     return true;
   }
-  function drawRuns(host) {
-    load().then(function (st) {
-      var ls = st.lists.filter(function (l) { return l.schedule; });
-      return Promise.all(ls.map(function (l) { return runsLeft(l.schedule).then(function (n) { return { l: l, n: n }; }); }));
-    }).then(function (rs) {
-      host.textContent = "";
-      rs.forEach(function (r, i) {
-        if (i) host.appendChild(doc.createTextNode(" · "));
-        var a = el("a", r.l.name + ": " + (r.n == null ? "runs left unknown" : r.n + (r.n === 1 ? " run left" : " runs left")));
-        a.href = HEARTBEATS + r.l.schedule;
-        host.appendChild(a);
-      });
-    });
+  async function drawRuns(host) {
+    const st = await load();
+    host.textContent = "";
+    await Promise.all(st.lists.filter(l => l.schedule).map(async (list, i) => {
+      if (i) host.appendChild(doc.createTextNode(" · "));
+      const a = el("a", list.name + ": runs left unknown");
+      a.href = HEARTBEATS + list.schedule;
+      host.appendChild(a);
+      const n = await runsLeft(list.schedule);
+      if (n !== null) a.textContent = list.name + ": " + n + (n === 1 ? " run left" : " runs left");
+    }));
   }
-  function scan(tries) {
+  // Hook a thread element that sidenotes.js has not set up yet: sidenotes.js 1.1 runs
+  // "node.__sidenotes = new Thread(node)", and the constructor only draws an empty thread before it
+  // starts its (asynchronous) read. A setter on the element wraps the thread synchronously at that
+  // assignment, before any note can be drawn.
+  function hook(root) {
+    if (root.__sidenotes || root.__hidelistsHooked) return;
+    root.__hidelistsHooked = true;
+    try {
+      Object.defineProperty(root, "__sidenotes", {
+        configurable: true, enumerable: true,
+        get: function () { return undefined; },
+        set: function (v) {
+          Object.defineProperty(root, "__sidenotes", { value: v, writable: true, configurable: true, enumerable: true });
+          wrap(root);
+        },
+      });
+    } catch (e) { /* not hookable: the scan below still finds it */ }
+  }
+  // Wrap every ready thread now; hook and mask the rest.
+  function sweep() {
     var nodes = doc.querySelectorAll("[data-sidenotes]"), waiting = [];
-    for (var i = 0; i < nodes.length; i++) if (!wrap(nodes[i])) waiting.push(nodes[i]);
-    if (!waiting.length) return;
-    if (tries > 0) { setTimeout(function () { scan(tries - 1); }, 250); return; }
-    waiting.forEach(noWayIn);
+    for (var i = 0; i < nodes.length; i++) if (!wrap(nodes[i])) { hook(nodes[i]); mask(nodes[i]); waiting.push(nodes[i]); }
+    return waiting;
+  }
+  var scanning = false;
+  function scan(tries) {
+    var waiting = sweep();
+    if (!waiting.length) { scanning = false; return; }
+    if (tries > 0) { scanning = true; setTimeout(function () { scan(tries - 1); }, 250); return; }
+    scanning = false;
+    waiting.forEach(function (n) { unmask(n); noWayIn(n); });
+  }
+  function start() { if (!scanning) scan(20); }
+  // hidelists.js before sidenotes.js: sidenotes.js 1.1 assigns window.Sidenotes and then, in the
+  // same synchronous run, calls init() on every [data-sidenotes] element. Hooking that assignment
+  // installs the element setters first; Sidenotes.init() called later is hooked the same way.
+  function hookInit(sn) {
+    if (!sn || typeof sn.init !== "function" || sn.init.__hidelists) return;
+    var orig = sn.init;
+    sn.init = function () { sweep(); var r = orig.apply(this, arguments); start(); return r; };
+    sn.init.__hidelists = true;
+  }
+  function watchSidenotes() {
+    if (G.Sidenotes) { hookInit(G.Sidenotes); return; }
+    var held;
+    try {
+      Object.defineProperty(G, "Sidenotes", {
+        configurable: true, enumerable: true,
+        get: function () { return held; },
+        set: function (v) {
+          Object.defineProperty(G, "Sidenotes", { value: v, writable: true, configurable: true, enumerable: true });
+          held = v;
+          sweep();
+          hookInit(v);
+        },
+      });
+    } catch (e) { /* fall back to the scan */ }
   }
 
-  var api = { version: VERSION, check: check, line: line, settings: settings };
+  var api = { version: VERSION, check: check, line: line, drawRuns: drawRuns, settings: settings };
   G.hidelists = api;
   if (doc && doc.querySelectorAll) {
-    var start = function () { scan(20); };
-    if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", function () { setTimeout(start, 0); });
-    else setTimeout(start, 0);
+    watchSidenotes();
+    // Synchronously, while this script runs: no timer gap before the first wrap.
+    if (doc.readyState === "loading") {
+      if (doc.addEventListener) doc.addEventListener("DOMContentLoaded", start);
+    } else start();
   }
 })(globalThis);

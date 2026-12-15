@@ -39,14 +39,15 @@
   <div id="thread" aria-live="polite">
     <div id="notes"></div>
     <p id="counts">Reading notes…</p>
+    <p id="runs"></p>
   </div>
   <p>Target <code>eip155:1:0x6225e2eacdf209fa4c28c14e645135176b805898</code></p>
 </section>
 <section>
   <h2>How to add it</h2>
-  <p>Paste this tag before the code that checks messages.</p>
-  <pre><code>&lt;script src="https://hidelists.imd.site/hidelists.js"
-  data-lists="https://hidelists.imd.site/lists/example.json"
+  <p>Serve these files at your site’s root. Load this script before <code>sidenotes.js</code> or any code that checks messages. For files hosted elsewhere, use full HTTPS URLs and allow cross-origin reads of the list.</p>
+  <pre><code>&lt;script src="/hidelists.js"
+  data-lists="/lists/example.json"
   data-tokens="0xD34a99Bc0f67aE1bbd63C660e6d0b0dd03E263B7:1"
   data-show="holders-first"&gt;&lt;/script&gt;</code></pre>
   <ul>
@@ -55,6 +56,7 @@
     <li><code>data-show</code> defaults to <code>all</code> for immediate display. Use <code>holders-first</code> to make others wait for review or <code>holders-only</code> to show only holders’ messages.</li>
   </ul>
   <p><code>await hidelists.check(ref, author, block)</code> returns <code>{action: "show", reason: ""}</code> or <code>{action: "hide", reason: "…"}</code>. A hide gives a list reason, “waiting for review” or “not a holder”. Use <code>hidelists.line(answers)</code> for the counts below the thread.</p>
+  <p>For a transaction log, pass the emitting contract as the fourth argument if known. Without it, an Ethereum review requires a matching log in the receipt. On other chains, supply the emitter to establish review.</p>
   <p>Threads from <code>sidenotes.js</code> follow these rules through the undocumented <code>element.__sidenotes</code> property, the only way in. If it’s missing, a plain line says the thread is unfiltered.</p>
 </section>
 <section>
@@ -62,7 +64,7 @@
   <p>Version 1 uses one JSON file per list.</p>
   <ul>
     <li>Set <code>hidelists</code> to <code>1</code>. Include the list’s <code>name</code>, its <code>policy</code> URL, when it was <code>made</code> and the IMD <code>schedule</code> ID if it has one.</li>
-    <li>Each item in <code>sources</code> gives the <code>kind</code>, <code>chain</code>, <code>contract</code> and <code>checked</code> (last block reviewed).</li>
+    <li>Each item in <code>sources</code> gives the <code>kind</code> (<code>sidenotes</code> or <code>events</code>), <code>chain</code>, <code>contract</code> and <code>checked</code> (last block reviewed).</li>
     <li>Each item in <code>entries</code> gives the <code>ref</code>, <code>action</code> ("hide"), <code>reason</code> and <code>run</code> (job ID). Never include the message text.</li>
     <li>Choose one reason from <code>threat</code>, <code>doxxing</code>, <code>scam</code>, <code>illegal</code> or <code>spam</code>.</li>
   </ul>
@@ -78,11 +80,13 @@
 <section>
   <h2>How to run a list</h2>
   <p>Give the list its own small site. Set up a scheduled swarm job to read notes since <code>checked</code>, apply the policy, advance the reviewed block, rewrite the file and republish the site.</p>
-  <p>With a schedule, the script shows runs left under the Sidenotes thread and links to <code>https://explorer.imd.fun/heartbeats/&lt;schedule id&gt;</code>, where anyone can add runs.</p>
+  <p>For a scheduled list, the script shows runs left below the example or an embedded thread and links to <code>https://explorer.imd.fun/heartbeats/&lt;schedule id&gt;</code>, where anyone can add runs.</p>
 </section>
 </main>
 <script src="./hidelists.js" data-lists="lists/example.json"></script>
 <script>
+const runs = document.getElementById("runs");
+if (runs) hidelists.drawRuns(runs);
 const policy = document.getElementById("policy");
 fetch("policy/general.txt").then(response => {
   if (!response.ok) throw new Error();
@@ -107,6 +111,16 @@ async function rpc(method, params) {
       });
       if (response.ok) {
         const reply = await response.json();
+        if (reply.error) continue;
+        // The target call returns three ABI words. Empty bytes do not prove an empty thread.
+        if (method === "eth_call") {
+          if (typeof reply.result !== "string" || !/^0x[0-9a-f]{192}$/i.test(reply.result)) continue;
+          const [first, last, count] = reply.result.slice(2).match(/.{64}/g).map(w => Number("0x" + w));
+          if (![first, last, count].every(Number.isSafeInteger) || first > last) continue;
+          if (!first && (last || count)) continue;
+        }
+        // Every block linked by last or prevBlock must contain a matching event.
+        if (method === "eth_getLogs" && (!Array.isArray(reply.result) || !reply.result.length)) continue;
         if (reply.result != null) return reply.result;
       }
     } catch { /* Try the other public RPC. */ }

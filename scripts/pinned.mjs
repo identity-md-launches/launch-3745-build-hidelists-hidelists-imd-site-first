@@ -1,16 +1,15 @@
 // @ts-check
-// The pinned brief fixes these files byte for byte. Only lists/example.json may change.
-export const PIN_COMMIT = "d1d7df7c9cadcea536787e125aca4ec9dd7f6aec";
-export const PIN_BASE = `https://raw.githubusercontent.com/identity-md-launches/goal-3743-build-hidelists-one-page-site/${PIN_COMMIT}/site/`;
+// The goal's final report fixes these four files byte for byte, with the sha-256 written beside each.
+// site/ holds them unchanged and the build refuses any other bytes. A republished list needs its pin updated.
+export const PIN_SOURCE = "https://raw.githubusercontent.com/Identity-md/research/main/jobs/0028e655-59ba-4a4a-a3e8-84d6bbc94ee5/files/artifacts/goal/writeup/report.md";
 
 /** @type {Record<string, string>} */
 export const PINNED = {
-  "index.html": "d8656d4ea041c9190ba7ec0938bb66b2fe5de9fa518f0f8e53ab61ce69a53d63",
-  "hidelists.js": "ca696c52ddbe200229579cda4c2edb4ef0e2774dd4b6c3310763e47650c48e67",
+  "index.html": "5b901a14451e99132fc3b6747d52892fd0284a86891680a11f5ce26a9b120c18",
+  "hidelists.js": "e1f163c126267dd255ce6559cd978ecbf47d4f361866228952df0aa92808e310",
+  "lists/example.json": "67d6a61a2b1d24125e6c9d07f1a921da911d439b59fe2e459ed9c4ad84032d76",
   "policy/general.txt": "58ebab2ed60d56ce2a4a81904562c38ec7d126e4a8c299fb74039a217b3fa4f3",
 };
-/** The pinned snapshot before this assignment's change. */
-export const PINNED_SNAPSHOT = { "lists/example.json": "880f09fc77bc6fd6163f864776d35bdcf863b0092598a2da3ee81a461a92c977" };
 
 export const CONTRACT = "0x6225e2eacdf209fa4c28c14e645135176b805898";
 export const REASONS = ["threat", "doxxing", "scam", "illegal", "spam"];

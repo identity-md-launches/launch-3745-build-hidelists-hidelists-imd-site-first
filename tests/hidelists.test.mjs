@@ -121,10 +121,15 @@ test("any matching list reviews up to its checked block", async () => {
   const { api } = load({ "data-lists": "a.json,b.json,w.json", "data-show": "holders-first" }, { lists: { "a.json": a, "b.json": b, "w.json": wrong } });
   assert.equal((await api.check(OTHER, STRANGER, 150)).action, "show");
   assert.equal((await api.check(OTHER, STRANGER, 201)).reason, "waiting for review");
-  // A tx ref is reviewed by a source on its chain for the contract passed as the fourth argument.
+  // A tx ref cannot borrow a sidenotes review, even with that contract as the fourth argument.
   const tx = `eip155:1:tx:0x${"cd".repeat(32)}#3`;
-  assert.equal((await api.check(tx, STRANGER, 150, C)).action, "show");
+  assert.equal((await api.check(tx, STRANGER, 150, C)).reason, "waiting for review");
   assert.equal((await api.check(`eip155:8453:tx:0x${"cd".repeat(32)}#3`, STRANGER, 1, C)).reason, "waiting for review");
+  // An events source on its chain reviews it for the contract passed as the fourth argument.
+  const ev = { ...EXAMPLE, entries: [], sources: [{ ...EXAMPLE.sources[0], kind: "events", checked: 200 }] };
+  const e = load({ "data-lists": "e.json", "data-show": "holders-first" }, { lists: { "e.json": ev } }).api;
+  assert.equal((await e.check(tx, STRANGER, 150, C)).action, "show");
+  assert.equal((await e.check(tx, STRANGER, 201, C)).reason, "waiting for review");
 });
 
 test("holders-only excludes others, even reviewed ones", async () => {
