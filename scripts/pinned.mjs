@@ -1,12 +1,11 @@
 // @ts-check
-// The goal's final report fixes these four files byte for byte, with the sha-256 written beside each.
-// site/ holds them unchanged and the build refuses any other bytes. A republished list needs its pin updated.
+// The example list and its policy are fixed byte for byte; the build refuses any other bytes.
+// index.html, hidelists.js, app.js and style.css are this project's own source since the heartbeat
+// redesign, so they are no longer pinned to the goal's report. A republished list needs its pin updated.
 export const PIN_SOURCE = "https://raw.githubusercontent.com/Identity-md/research/main/jobs/0028e655-59ba-4a4a-a3e8-84d6bbc94ee5/files/artifacts/goal/writeup/report.md";
 
 /** @type {Record<string, string>} */
 export const PINNED = {
-  "index.html": "5b901a14451e99132fc3b6747d52892fd0284a86891680a11f5ce26a9b120c18",
-  "hidelists.js": "e1f163c126267dd255ce6559cd978ecbf47d4f361866228952df0aa92808e310",
   "lists/example.json": "67d6a61a2b1d24125e6c9d07f1a921da911d439b59fe2e459ed9c4ad84032d76",
   "policy/general.txt": "58ebab2ed60d56ce2a4a81904562c38ec7d126e4a8c299fb74039a217b3fa4f3",
 };

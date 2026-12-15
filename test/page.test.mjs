@@ -6,19 +6,18 @@ import { runInNewContext } from "node:vm";
 const html = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
 const scripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)];
 
-test("five documentation sections in order and IMD minimum of one", () => {
-  const headings = [...html.matchAll(/<section>\s*<h2>(.*?)<\/h2>/g)];
-  assert.deepEqual(headings.map(m => m[1]), [
-    "Working example", "How to add it", "List format and policy",
-    "How to report", "How to run a list"
-  ]);
+test("three sections in order (lists, create, how it works) and IMD minimum of one", () => {
+  // Updated for the heartbeat redesign: the documentation is now section 03, with the working example in it.
+  const headings = [...html.matchAll(/<section[^>]*>\s*<h2[^>]*>(.*?)<\/h2>/g)];
+  assert.deepEqual(headings.map(m => m[1]), ["Lists", "Create a list", "How it works"]);
   assert.match(html, /data-tokens="0xD34a99Bc0f67aE1bbd63C660e6d0b0dd03E263B7:1"/);
 });
 
 test("plain local script before the reader, no HTML injection or wallet calls", () => {
-  assert.equal(scripts.length, 2);
+  assert.equal(scripts.length, 3); // hidelists.js, the reader, then the page's app.js
   assert.equal(scripts[0][1].trim(), 'src="./hidelists.js" data-lists="lists/example.json"');
   assert.match(scripts[1][2], /hidelists\.check\(/);
+  assert.equal(scripts[2][1].trim(), 'src="./app.js"');
   assert.doesNotMatch(html, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|window\.ethereum|\.request\s*\(|eth_requestAccounts|eth_send|personal_sign|wallet_/i);
 });
 

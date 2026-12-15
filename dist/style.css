@@ -1,0 +1,121 @@
+/* hidelists.imd.site: one page, the original look (paper, Georgia headings, green ink). */
+:root {
+  --paper: #fcfbf6;
+  --ink: #202c29;
+  --ink-soft: #4c5a55;
+  --accent: #115c50;
+  --accent-mark: #176557;
+  --rule: #becac2;
+  --tint: #eaf1ea;
+  --tint-edge: #287665;
+  --warn: #a8480f;
+  --warn-fill: #d9752e;
+  --focus: #115c50;
+  --s1: .25rem; --s2: .5rem; --s3: .8rem; --s4: 1.2rem; --s5: 2rem; --s6: 3rem;
+  --t-small: .875rem; --t-body: 1rem; --t-h3: 1.2rem; --t-h2: 1.9rem; --t-h1: 3.6rem;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: auto; max-width: 64rem; padding: var(--s6) 5% 5rem; background: var(--paper);
+  color: var(--ink); font: var(--t-body)/1.6 system-ui, sans-serif; overflow-wrap: anywhere }
+h1, h2, h3 { font-family: Georgia, serif; line-height: 1.15; margin: 0; text-wrap: balance }
+h1, h2 { letter-spacing: -.035em }
+h1 { font-size: var(--t-h1) }
+h2 { font-size: var(--t-h2); margin-bottom: var(--s3) }
+h3 { font-size: var(--t-h3); margin: var(--s5) 0 var(--s2) }
+h2::before { counter-increment: section; content: counter(section, decimal-leading-zero);
+  font: bold var(--t-small) monospace; vertical-align: middle; margin-right: 1rem; color: var(--accent-mark) }
+main { counter-reset: section }
+p, li { max-width: 46rem; text-wrap: pretty }
+.lede { margin: var(--s2) 0 0 }
+section { border-top: 1px solid var(--rule); margin-top: var(--s5); padding-top: 1.6rem }
+a, code, #counts { color: var(--accent) }
+a { text-underline-offset: .18em }
+code, pre, .mono { font: var(--t-small)/1.6 ui-monospace, monospace }
+pre, #thread { padding: 1rem; background: var(--tint); border-left: 3px solid var(--tint-edge); margin: var(--s3) 0 }
+pre, #notes p { white-space: pre-wrap }
+pre { overflow-x: auto }
+#thread p { margin: 0 }
+#notes p + p, #notes:not(:empty) + #counts:not(:empty) { border-top: 1px solid var(--rule); margin-top: .8rem; padding-top: .8rem }
+#counts { font-size: var(--t-small); font-weight: 600 }
+ul, ol { padding-left: 1.25rem }
+li { margin: .55rem 0 }
+footer { margin-top: var(--s6); color: var(--ink-soft); font-size: var(--t-small) }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.skip { position: absolute; left: var(--s2); top: -3rem; background: var(--paper); padding: var(--s2) var(--s3) }
+.skip:focus { top: var(--s2) }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+.status, .note { color: var(--ink-soft); font-size: var(--t-small) }
+.status[data-state="error"] { color: var(--warn) }
+
+/* buttons */
+button, .button { font: 600 var(--t-small)/1.2 system-ui, sans-serif; min-height: 2.75rem; padding: .6rem 1rem;
+  border-radius: .35rem; border: 1px solid var(--accent); background: var(--paper); color: var(--accent);
+  cursor: pointer; display: inline-flex; align-items: center; text-decoration: none; touch-action: manipulation }
+button.primary, .button { background: var(--accent); color: var(--paper) }
+@media (hover: hover) {
+  button:hover { background: var(--tint) }
+  button.primary:hover, .button:hover { background: var(--ink) }
+}
+button[aria-expanded="true"] { background: var(--tint) }
+
+/* lists table */
+table { width: 100%; border-collapse: collapse; font-size: var(--t-small); font-variant-numeric: tabular-nums }
+th { text-align: left; font-weight: 600; color: var(--ink-soft); padding: var(--s2) var(--s3) var(--s2) 0; border-bottom: 1px solid var(--rule) }
+td { vertical-align: top; padding: var(--s3) var(--s3) var(--s3) 0; border-bottom: 1px solid var(--rule) }
+td:last-child, th:last-child { padding-right: 0; text-align: right }
+.name { font: 600 var(--t-body)/1.35 Georgia, serif; display: block }
+.sub { color: var(--ink-soft); display: block }
+.count { color: var(--ink-soft) }
+td .primary { white-space: nowrap }
+.runs-text { white-space: nowrap }
+.bar { height: 4px; background: var(--rule); border-radius: 2px; margin-top: var(--s1); max-width: 9rem }
+.bar span { display: block; height: 100%; background: var(--accent); border-radius: 2px }
+.bar.low span { background: var(--warn-fill) }
+.frozen { color: var(--warn); font-weight: 600 }
+tr.use td { background: var(--tint); padding: var(--s4); text-align: left }
+tr.use ol { margin: 0; padding-left: 1.25rem }
+tr.use ol > li { margin: 0 0 var(--s4) }
+tr.use ol > li:last-child { margin-bottom: 0 }
+tr.use pre { background: var(--paper); margin: var(--s2) 0 }
+fieldset { border: 0; padding: 0; margin: var(--s2) 0 var(--s3) }
+legend { font-weight: 600; padding: 0 }
+.choices { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4) }
+.choices label { display: inline-flex; align-items: center; gap: var(--s2); min-height: 2.75rem; cursor: pointer }
+input[type="radio"] { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); margin: 0 }
+.row-actions { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center }
+
+/* create */
+.create { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: var(--s5) }
+.field { margin: 0 0 var(--s4) }
+label { font-weight: 600 }
+.field label { display: block; margin-bottom: var(--s1) }
+input[type="text"], textarea { width: 100%; padding: .6rem .7rem; border: 1px solid #8a9a93; border-radius: .35rem;
+  background: #fff; color: var(--ink); font-size: var(--t-body) }
+input[type="text"] { font-family: system-ui, sans-serif; min-height: 2.75rem }
+textarea { resize: vertical; font: var(--t-small)/1.6 system-ui, sans-serif }
+#list-brief { background: var(--tint); border-color: var(--tint-edge); min-height: 16rem }
+.brief-head { display: flex; align-items: center; gap: var(--s3); margin-bottom: var(--s1); flex-wrap: wrap }
+.brief-head label { margin-right: auto }
+.err { color: var(--warn); font-size: var(--t-small); display: block }
+.ok { color: var(--accent); font-size: var(--t-small) }
+.launch { margin: var(--s3) 0 var(--s2) }
+
+@media (max-width: 52rem) {
+  .create { grid-template-columns: minmax(0, 1fr); gap: 0 }
+}
+@media (max-width: 44rem) {
+  body { padding-top: var(--s5) }
+  h1 { font-size: 2.6rem }
+  h2 { font-size: 1.6rem }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+  table, tbody, tr, td { display: block; width: 100% }
+  tr.list { border-bottom: 1px solid var(--rule); padding: var(--s3) 0 }
+  td { border: 0; padding: var(--s1) 0; text-align: left }
+  td:last-child { text-align: left; padding-top: var(--s2) }
+  td[data-label]::before { content: attr(data-label) " "; color: var(--ink-soft) }
+  tr.use td { padding: var(--s3) }
+}
+@media (prefers-reduced-motion: no-preference) {
+  button, .button { transition: background-color .15s }
+}

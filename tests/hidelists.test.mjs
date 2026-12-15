@@ -208,5 +208,8 @@ test("hidelists.js sets text only and never asks a wallet or sends a transaction
   for (const bad of ["innerHTML", "outerHTML", "insertAdjacentHTML", "eth_requestAccounts", "eth_sendTransaction", "ethereum.request", "localStorage", "sendBeacon", "import("])
     assert.ok(!SRC.includes(bad), bad);
   const hosts = [...SRC.matchAll(/https:\/\/([a-z0-9.-]+)/g)].map((m) => m[1]).filter((h, i, a) => a.indexOf(h) === i);
-  assert.deepEqual(hosts.sort(), ["api.imd.fun", "eth.drpc.org", "ethereum-rpc.publicnode.com", "explorer.imd.fun"]);
+  assert.deepEqual(hosts.sort(), ["api.imd.fun", "eth.drpc.org", "ethereum-rpc.publicnode.com", "explorer.imd.fun", "raw.githubusercontent.com"]);
 });
+
+// Heartbeat lists and data-fallback (fixture with three runs, one invalid).
+import "./heartbeat.test.mjs";

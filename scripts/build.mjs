@@ -1,5 +1,6 @@
 // @ts-check
-// Static export: checks the pinned files and the list, then copies site/ to dist/ unchanged.
+// Static export: checks the pinned list files and the list format, checks every page asset is
+// referenced relatively, then copies site/ to dist/ unchanged.
 import { createHash } from "node:crypto";
 import { cp, readFile, readdir, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -16,6 +17,13 @@ for (const [file, want] of Object.entries(PINNED)) {
 }
 const problems = listProblems(JSON.parse(await readFile(join(site, "lists/example.json"), "utf8")));
 for (const p of problems) { console.error(`site/lists/example.json: ${p}`); failed = true; }
+const html = await readFile(join(site, "index.html"), "utf8");
+for (const m of html.matchAll(/(?:src|href)="([^"#]+)"/g)) {
+  const u = m[1];
+  if (/^https:\/\//.test(u)) continue;
+  if (u.startsWith("/")) { console.error(`index.html: ${u} is root-relative; use a relative URL`); failed = true; continue; }
+  try { await readFile(join(site, u.replace(/^\.\//, ""))); } catch { console.error(`index.html: ${u} is missing from site/`); failed = true; }
+}
 if (failed) process.exit(1);
 
 await rm(dist, { recursive: true, force: true });
