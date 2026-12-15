@@ -75,7 +75,8 @@ function load(attrs, opt = {}) {
     createElement: (/** @type {string} */ t) => new El(t),
     createTextNode: (/** @type {string} */ s) => Object.assign(new El("#text"), { textContent: s }),
   };
-  const ctx = vm.createContext({ document, fetch, setTimeout: (/** @type {() => void} */ f) => setImmediate(f), console });
+  // The 12 s list deadline never fires here (these lists all answer); other timers run at once.
+  const ctx = vm.createContext({ document, fetch, setTimeout: (/** @type {() => void} */ f, /** @type {number} */ ms) => ms === 12000 ? 0 : setImmediate(f), console });
   vm.runInContext(SRC, ctx);
   return { api: /** @type {any} */ (ctx).hidelists, calls };
 }

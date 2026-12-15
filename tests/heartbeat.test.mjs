@@ -18,23 +18,23 @@ const RAW = "https://raw.githubusercontent.com/Identity-md/research/main/jobs/";
 const plain = (/** @type {any} */ v) => JSON.parse(JSON.stringify(v));
 const STRANGER = "0x" + "22".repeat(20);
 
-/** A fake AbortSignal.timeout: the 12 s deadline fires after `ms` real milliseconds instead. */
-function fakeAbortSignal(ms = 40) {
+/**
+ * A fake setTimeout: the 12 s list deadline fires after `ms` real milliseconds instead (70 ms by
+ * default, as in the review's reproduction); any other timer (the retry of a run that failed in
+ * transit) fires after 5 ms. The script must not depend on AbortSignal.timeout for its deadline.
+ */
+function fakeTimers(ms = 70) {
+  /** @type {number[]} */ const asked = [];
   return {
-    /** @param {number} wait */
-    timeout(wait) {
-      assert.equal(wait, 12000, "lists get 12 seconds");
-      /** @type {(() => void)[]} */ const fns = [];
-      const s = { aborted: false, addEventListener: (/** @type {string} */ _e, /** @type {() => void} */ f) => fns.push(f) };
-      setTimeout(() => { s.aborted = true; fns.forEach((f) => f()); }, ms).unref();
-      return s;
-    },
+    asked,
+    setTimeout: (/** @type {() => void} */ f, /** @type {number} */ wait) => { asked.push(wait); const t = setTimeout(f, wait === 12000 ? ms : 5); t.unref(); return t; },
+    clearTimeout: (/** @type {any} */ t) => clearTimeout(t),
   };
 }
 
 /**
  * @param {Record<string, string>} attrs
- * @param {{schedules?: Record<string, any>, runs?: Record<string, any>, files?: Record<string, any>, stall?: string[]}} opt
+ * @param {{schedules?: Record<string, any>, runs?: Record<string, any>, files?: Record<string, any>, stall?: string[], fail?: Record<string, number>, noAbortTimeout?: boolean}} opt
  */
 function load(attrs, opt = {}) {
   /** @type {string[]} */ const calls = [];
@@ -51,6 +51,10 @@ function load(attrs, opt = {}) {
   const fetch = (url) => {
     calls.push(url);
     if ((opt.stall || []).some((s) => url.includes(s))) return new Promise(() => {}); // never answers
+    for (const [part, left] of Object.entries(opt.fail || {})) {
+      // answers 503 this many times (Infinity: always), then normally
+      if (url.includes(part) && left > 0) { /** @type {Record<string, number>} */ (opt.fail)[part] = left - 1; return res(503, ""); }
+    }
     if (url in files) return files[url] === 404 ? res(404, "") : res(200, JSON.stringify(files[url]));
     if (url.startsWith("https://api.imd.fun/schedules/")) {
       const s = schedules[url.slice(30)];
@@ -72,15 +76,31 @@ function load(attrs, opt = {}) {
     readyState: "complete", querySelectorAll: () => [],
     createElement: () => ({}), createTextNode: () => ({}),
   };
-  const ctx = vm.createContext({ document, fetch, crypto: globalThis.crypto, TextDecoder, AbortSignal: fakeAbortSignal(), setTimeout: (/** @type {() => void} */ f) => setImmediate(f), console });
+  const timers = fakeTimers();
+  // AbortSignal as in a browser whose AbortSignal has no timeout method; the deadline is a plain timer.
+  const AbortSignalNoTimeout = opt.noAbortTimeout ? { timeout: undefined } : undefined;
+  const ctx = vm.createContext({ document, fetch, crypto: globalThis.crypto, TextDecoder, AbortController, AbortSignal: AbortSignalNoTimeout,
+    setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, console });
   vm.runInContext(SRC, ctx);
-  return { api: /** @type {any} */ (ctx).hidelists, calls };
+  return { api: /** @type {any} */ (ctx).hidelists, calls, timers };
 }
 
-/** Builds a valid run (manifest hash matches) for the given entries. */
-function run(/** @type {string} */ job, /** @type {number} */ checked, /** @type {[string, string][]} */ entries) {
-  const report = "# run\n\n```json\n" + JSON.stringify({ hidelists: 1, name: "n", sources: [{ kind: "sidenotes", chain: 1, contract: C, checked }], entries: entries.map(([r, reason]) => ({ ref: ref(r), action: "hide", reason })) }) + "\n```\n";
+/** Builds a valid run (manifest hash matches) for the given entries; `block` replaces the whole JSON block. */
+function run(/** @type {string} */ job, /** @type {number} */ checked, /** @type {[string, string][]} */ entries, /** @type {any} */ block = null, name = "n") {
+  const json = block || { hidelists: 1, name, sources: [{ kind: "sidenotes", chain: 1, contract: C, checked }], entries: entries.map(([r, reason]) => ({ ref: ref(r), action: "hide", reason })) };
+  const report = "# run\n\n```json\n" + JSON.stringify(json) + "\n```\n";
   return { manifest: { artifacts: [{ name: "report", path: "artifacts/report.md", hash: createHash("sha256").update(report).digest("hex") }] }, report };
+}
+/** A heartbeat with runs seq 1..n; make(seq, job) builds each run. */
+function beat(/** @type {number} */ n, /** @type {(seq: number, job: string) => any} */ make) {
+  /** @type {Record<string, any>} */ const runs = {};
+  const latest = [];
+  for (let seq = 1; seq <= n; seq++) {
+    const job = `0000000${seq}-0000-4000-8000-000000000000`;
+    runs[job] = make(seq, job);
+    latest.push({ seq, result: { id: job } });
+  }
+  return { schedules: { [ID]: { ...FIX.schedule, latest } }, runs };
 }
 
 test("fixture: run 3's report really does not match its manifest; runs 1 and 2 do", () => {
@@ -233,4 +253,128 @@ test("the page sets text only: no innerHTML, no wallet, only the allowed hosts",
   }
   const hosts = [...APP.matchAll(/https:\/\/([a-z0-9.-]+)/g)].map((m) => m[1]).filter((h, i, a) => a.indexOf(h) === i).sort();
   assert.deepEqual(hosts, ["api.imd.fun", "eth.drpc.org", "ethereum-rpc.publicnode.com", "explorer.imd.fun", "github.com", "hidelists.imd.site", "raw.githubusercontent.com"]);
+});
+
+// ---- review round 2: settling the union, fences, v1 shape, deadlines, drawRuns, policy, cadence ----
+const job = (/** @type {number} */ seq) => `0000000${seq}-0000-4000-8000-000000000000`;
+
+test("the union settles once 7 newer valid runs are read: a stalled older run does not matter (show and hold)", async () => {
+  const fx = beat(8, (seq, j) => run(j, seq * 10, seq === 8 ? [["88", "spam"]] : []));
+  for (const fallback of ["show", "hold"]) {
+    const { api } = load({ "data-lists": ID, "data-fallback": fallback }, { ...fx, stall: [job(1) + "/_identitymd"] });
+    assert.deepEqual(plain(await api.check(ref("88"), STRANGER, 1)), { action: "hide", reason: "spam" }, fallback);
+    assert.deepEqual(plain(await api.check(ref("44"), STRANGER, 1)), { action: "show", reason: "" }, fallback);
+    assert.equal(api.line([]), "", fallback + ": no list skipped");
+    const l = await api.heartbeat(ID);
+    assert.equal(l.used.length, 7);
+    assert.equal(l.sources[0].checked, 80);
+  }
+});
+
+test("a run that fails in transit and could still count makes the list unreadable at the deadline (hold holds, show skips)", async () => {
+  const fail = () => ({ ["bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb/_identitymd"]: Infinity });
+  const hold = load({ "data-lists": ID, "data-fallback": "hold" }, { fail: fail() }).api;
+  const held = [await hold.check(ref("22"), STRANGER, 1), await hold.check(ref("44"), STRANGER, 1)];
+  assert.deepEqual(plain(held), [{ action: "hide", reason: "list unreadable" }, { action: "hide", reason: "list unreadable" }]);
+  assert.equal(hold.line(held), "Notes are held because a list could not be read. Reload to try again.");
+  const show = load({ "data-lists": ID }, { fail: fail() }).api;
+  assert.deepEqual(plain(await show.check(ref("44"), STRANGER, 1)), { action: "show", reason: "" });
+  assert.equal(show.line([]), "list skipped: " + ID);
+});
+
+test("a run that fails in transit once is read again and counts", async () => {
+  const { api, calls } = load({ "data-lists": ID, "data-fallback": "hold" }, { fail: { ["bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb/_identitymd"]: 1 } });
+  assert.deepEqual(plain(await api.check(ref("22"), STRANGER, 1)), { action: "hide", reason: "scam" });
+  assert.equal(calls.filter((u) => u.includes("bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb/_identitymd")).length, 2);
+  assert.equal(api.line([]), "");
+});
+
+test("backticks inside the JSON (a list's name) do not end the fence", async () => {
+  const name = "Calm ``` notes";
+  const fx = beat(1, (_seq, j) => run(j, 100, [["11", "spam"]], null, name));
+  assert.ok(fx.runs[job(1)].report.includes(name));
+  const { api } = load({ "data-lists": ID }, fx);
+  const l = await api.heartbeat(ID);
+  assert.deepEqual(plain(l.runs.map((/** @type {any} */ r) => r.status)), ["valid"]);
+  assert.deepEqual(plain(await api.check(ref("11"), STRANGER, 1)), { action: "hide", reason: "spam" });
+});
+
+test("fences are whole lines: a json fence inside another fenced block is not the list block", async () => {
+  const block = { hidelists: 1, name: "n", sources: [{ kind: "sidenotes", chain: 1, contract: C, checked: 5 }], entries: [{ ref: ref("11"), action: "hide", reason: "spam" }] };
+  const report = "````md\n```json\n{\"hidelists\":1,\"name\":\"x\",\"sources\":[],\"entries\":[]}\n```\n````\n\n```json\n" + JSON.stringify(block, null, 2) + "\n```\n";
+  const runs = { [job(1)]: { manifest: { artifacts: [{ name: "report", path: "artifacts/report.md", hash: createHash("sha256").update(report).digest("hex") }] }, report } };
+  const { api } = load({ "data-lists": ID }, { schedules: { [ID]: { ...FIX.schedule, latest: [{ seq: 1, result: { id: job(1) } }] } }, runs });
+  assert.equal((await api.check(ref("11"), STRANGER, 1)).reason, "spam");
+});
+
+test("a block without a name or sources is invalid and does not take a place among the newest 7", async () => {
+  const fx = beat(8, (seq, j) => seq === 8 ? run(j, 0, [], { hidelists: 1, entries: [] })
+    : run(j, seq * 10, seq === 1 ? [["11", "spam"]] : []));
+  const { api } = load({ "data-lists": ID }, fx);
+  const l = await api.heartbeat(ID);
+  assert.equal(l.runs[0].status, "invalid");
+  assert.match(l.runs[0].why, /not list format v1/);
+  assert.deepEqual(plain(l.used), [7, 6, 5, 4, 3, 2, 1].map(job));
+  assert.deepEqual(plain(await api.check(ref("11"), STRANGER, 1)), { action: "hide", reason: "spam" });
+  // each source must have kind, chain, contract and checked
+  for (const bad of [{ kind: "sidenotes", chain: 1, contract: C }, { kind: "", chain: 1, contract: C, checked: 1 }, { kind: "sidenotes", chain: 1, contract: "0x12", checked: 1 }]) {
+    const one = beat(1, (_s, j) => run(j, 0, [], { hidelists: 1, name: "n", sources: [bad], entries: [] }));
+    assert.equal((await load({ "data-lists": ID }, one).api.heartbeat(ID)).runs[0].status, "invalid", JSON.stringify(bad));
+  }
+});
+
+test("the 12 s deadline is a plain timer: it holds without AbortSignal.timeout", async () => {
+  for (const fallback of ["hold", "show"]) {
+    const { api, timers } = load({ "data-lists": "stalled.json", "data-fallback": fallback }, { stall: ["stalled.json"], noAbortTimeout: true });
+    const a = await api.check(ref("44"), STRANGER, 1);
+    assert.ok(timers.asked.includes(12000), "a 12000 ms timer was set");
+    if (fallback === "hold") {
+      assert.deepEqual(plain(a), { action: "hide", reason: "list unreadable" });
+      assert.equal(api.line([a]), "Notes are held because a list could not be read. Reload to try again.");
+    } else {
+      assert.deepEqual(plain(a), { action: "show", reason: "" });
+      assert.equal(api.line([a]), "list skipped: stalled.json");
+    }
+  }
+});
+
+test("the newest published report is named even when it did not count", async () => {
+  const { api } = load({ "data-lists": ID });
+  const l = await api.heartbeat(ID);
+  assert.equal(l.newest.job, "cccccccc-3333-4333-8333-cccccccccccc");
+  assert.equal(l.newest.counted, false);
+  assert.match(l.newest.why, /sha-256/);
+  assert.match(l.report, /bbbbbbbb-2222/, "the newest counted report is still known");
+  assert.equal(Object.keys(l.hides).length, 2);
+});
+
+test("drawRuns: a heartbeat's name is text beside the link, never inside it", async () => {
+  /** @type {any[]} */ const kids = [];
+  const host = { set textContent(/** @type {any} */ _v) { kids.length = 0; }, appendChild: (/** @type {any} */ c) => kids.push(c) };
+  // a document whose nodes can be inspected: elements keep tag, text and href; text nodes keep text
+  const document = { createElement: (/** @type {string} */ tag) => ({ tag, textContent: "" }), createTextNode: (/** @type {string} */ t) => ({ text: t }),
+    currentScript: { getAttribute: (/** @type {string} */ n) => (n === "data-lists" ? ID : null) }, readyState: "complete", querySelectorAll: () => [] };
+  const fetch = (/** @type {string} */ url) => url.endsWith(ID)
+    ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ...FIX.schedule, latest: [] }) }) : Promise.reject(new Error(url));
+  const ctx = vm.createContext({ document, fetch, crypto: globalThis.crypto, TextDecoder, setTimeout: (/** @type {() => void} */ f, /** @type {number} */ ms) => ms === 12000 ? 0 : setImmediate(f), console });
+  vm.runInContext(SRC, ctx);
+  await /** @type {any} */ (ctx).hidelists.drawRuns(host);
+  assert.deepEqual(kids.map((k) => k.text ?? `<${k.tag}>${k.textContent}`), ["calm notes: ", "<a>27 runs left"]);
+  assert.equal(kids[1].href, "https://explorer.imd.fun/heartbeats/" + ID);
+});
+
+test("policy preview: a 'policy.' heading on its own line takes the next line of text", () => {
+  const { api } = load({});
+  const info = api.heartbeatInfo({ id: ID, action: "job.open", input: { objective: "hidelist: Weekly follow-up\npolicy.\n\nHide scams only.\nmore" } });
+  assert.equal(info.policy, "Hide scams only.");
+  assert.equal(api.heartbeatInfo({ id: ID, action: "job.open", input: { objective: "hidelist: x\npolicy. inline one" } }).policy, "inline one");
+});
+
+test("cadence: weekly cron schedules and anything else are said as they are", () => {
+  const p = page();
+  assert.equal(p.cadence({ cron: "0 10 * * 1", tz: "Asia/Seoul" }), "every Monday at 10:00 Asia/Seoul");
+  assert.equal(p.cadence({ cron: "5 9 * * 0" }), "every Sunday at 09:05 UTC");
+  assert.equal(p.cadence({ cron: "0 9 * * fri", tz: "UTC" }), "every Friday at 09:00 UTC");
+  assert.equal(p.cadence({ cron: "0 10 1 * *", tz: "Europe/Paris" }), "on the schedule 0 10 1 * * (Europe/Paris)");
+  assert.equal(p.cadence({ every: "P1W" }), "on the schedule P1W");
 });

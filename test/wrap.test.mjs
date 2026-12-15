@@ -150,9 +150,10 @@ function page({ hl = { "data-lists": LIST_URL }, net, hlFirst = false, extraThre
   };
   const hlTag = doc.createElement("script"); Object.assign(hlTag.attrs, { src: "hidelists.js", ...hl });
   // Timers run soon (hidelists' 250 ms retries, sidenotes' 400 ms estimate) and never hold the process.
-  const fast = (f, ms) => { const t = setTimeout(f, Math.min(ms || 0, 5)); t.unref(); return t; };
+  const fast = (f, ms) => { const t = setTimeout(f, ms === 12000 ? ms : Math.min(ms || 0, 5)); t.unref(); return t; };
   const queue = [];
-  const queued = (f, ms) => { queue.push({ f, ms }); return queue.length; };
+  // The 12 s list deadline is a real (unref'd) timer; only the scan's and sidenotes' timers are queued.
+  const queued = (f, ms) => { if (ms === 12000) { const t = setTimeout(f, ms); t.unref(); return t; } queue.push({ f, ms }); return queue.length; };
   const runTimers = () => { const q = queue.splice(0); q.forEach((t) => t.f()); return q.length; };
   const ctx = { fetch: net.fetch, document: doc, setTimeout: manual ? queued : fast, clearTimeout, setInterval: () => 0, clearInterval: () => {},
     TextEncoder, TextDecoder, console, addEventListener: () => {} };

@@ -90,7 +90,7 @@
   <p>Version 1 is one JSON object: <code>hidelists</code> set to <code>1</code>, a <code>name</code>, <code>sources</code> (<code>kind</code>, <code>chain</code>, <code>contract</code>, <code>checked</code>: the last block reviewed) and <code>entries</code> (<code>ref</code>, <code>action</code> “hide” and a <code>reason</code>: threat, doxxing, scam, illegal or spam). A sidenote’s ref is <code>eip155:1:&lt;contract&gt;/&lt;note id&gt;</code>, another event’s is <code>eip155:&lt;chain&gt;:tx:&lt;hash&gt;#&lt;log index&gt;</code>. A list never holds message text.</p>
   <p>A list can also be a plain file on any site, like the <a href="lists/example.json">example list</a> with its <a href="policy/general.txt">policy</a>. The file needs cross-origin reads allowed if other sites load it.</p>
   <h3>How to report</h3>
-  <p>Post a sidenote of kind 3 with its <code>parent</code> set to the ID of the note you are reporting. Each list’s next run reads it with the other new notes.</p>
+  <p>Post a sidenote of kind 3 with its parent field set to the ID of the note you are reporting.</p>
 
   <h3 id="example">Working example</h3>
   <p>The Sidenotes contract’s own thread on Ethereum, read-only, filtered through the example list.</p>

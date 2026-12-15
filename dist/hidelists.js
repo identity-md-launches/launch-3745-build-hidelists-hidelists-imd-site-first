@@ -2,7 +2,7 @@
  * Settings on this script tag are data-lists, data-tokens, data-show and data-fallback.
  * data-lists mixes list file URLs and IMD heartbeat ids (a heartbeat whose brief starts "hidelist:").
  * check(ref, author, block[, emitter]) returns a Promise for {action, reason}.
- * line(answers) formats counts. drawRuns(host) displays schedule links.
+ * line(answers) formats counts. drawRuns(host) displays each scheduled list with a link to its runs.
  */
 (function (G) {
   "use strict";
@@ -68,9 +68,36 @@
     if (!s || typeof s !== "object" || s.action !== "job.open" || !s.input || typeof s.input.objective !== "string") return null;
     var brief = s.input.objective, first = brief.split(/\r?\n/)[0];
     if (first.slice(0, 9).toLowerCase() !== "hidelist:") return null;
-    var policy = "";
-    brief.split(/\r?\n/).some(function (l) { var m = /^\s*policy\.\s*(.*)$/i.exec(l); if (m) { policy = m[1].trim(); return true; } return false; });
+    // The policy is the text after "policy." on its line, or, for a heading on its own line,
+    // the next line that is not empty.
+    var policy = "", lines = brief.split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var m = /^\s*policy\.\s*(.*)$/i.exec(lines[i]);
+      if (!m) continue;
+      policy = m[1].trim();
+      for (var k = i + 1; !policy && k < lines.length; k++) policy = lines[k].trim();
+      break;
+    }
     return { id: str(s.id).toLowerCase(), name: first.slice(9).trim() || "unnamed list", policy: policy, brief: brief };
+  }
+  // A deadline that works in every browser: a plain timer, plus an AbortController (where there is
+  // one) that cancels the fetches still running when the deadline passes or the read settles.
+  function deadline(ms) {
+    var ctl = G.AbortController ? new G.AbortController() : null, timer = null;
+    var d = { signal: ctl ? ctl.signal : null, done: false };
+    function stop() {
+      d.done = true;
+      if (timer != null && G.clearTimeout) G.clearTimeout(timer);
+      if (ctl) { try { ctl.abort(); } catch (e) { /* already aborted */ } }
+    }
+    var expired = new Promise(function (_, no) {
+      if (!G.setTimeout) return;
+      timer = G.setTimeout(function () { stop(); no(new Error("timeout")); }, ms);
+      if (timer && timer.unref) timer.unref();
+    });
+    expired.catch(function () {});
+    d.race = function (p) { return Promise.race([p, expired]).finally(stop); };
+    return d;
   }
   function opts(signal) { return signal ? { cache: "no-cache", signal: signal } : { cache: "no-cache" }; }
   function getJSON(url, signal) {
@@ -78,12 +105,40 @@
       .then(function (r) { if (!r.ok) { var e = new Error("HTTP " + r.status); e.status = r.status; throw e; } return r.json(); });
   }
   function hex(buf) { return Array.from(new Uint8Array(buf), function (b) { return b.toString(16).padStart(2, "0"); }).join(""); }
-  // The json block a run's report ends with: the last fenced block marked json.
+  // The json block a run's report ends with: the last fenced block marked json. Fences are whole
+  // Markdown lines (``` or ~~~, closed by the same character at least as long), so backticks inside
+  // the JSON, such as in a list's name, stay part of the JSON.
   function lastJsonBlock(text) {
-    var re = /```json[^\n]*\n([\s\S]*?)```/gi, m, last = null;
-    while ((m = re.exec(text))) last = m[1];
+    var fence = null, info = "", body = [], last = null;
+    String(text).split(/\r?\n/).forEach(function (l) {
+      if (!fence) {
+        var m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+        if (m && !(m[1][0] === "`" && m[2].indexOf("`") >= 0)) { fence = m[1]; info = m[2].trim().toLowerCase(); body = []; }
+        return;
+      }
+      var c = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(l);
+      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) {
+        if (/^json(\s|$)/.test(info)) last = body.join("\n");
+        fence = null;
+        return;
+      }
+      body.push(l);
+    });
     if (last == null) throw new Error("no json block");
     return JSON.parse(last);
+  }
+  // A run's block must be list format v1 as documented: hidelists 1, a name, entries, and sources
+  // that each have kind, chain, contract and checked. (List files keep the older, looser reading.)
+  function isV1(j) {
+    if (!j || typeof j !== "object" || Array.isArray(j) || j.hidelists !== 1) return false;
+    if (typeof j.name !== "string" || !j.name.trim() || !Array.isArray(j.entries)) return false;
+    return Array.isArray(j.sources) && j.sources.length > 0 && j.sources.every(function (s) {
+      if (!s || typeof s !== "object") return false;
+      var c = typeof s.checked === "number" || (typeof s.checked === "string" && /^\d+$/.test(s.checked)) ? Number(s.checked) : -1;
+      return typeof s.kind === "string" && s.kind.trim() !== "" &&
+        ((typeof s.chain === "number" && Number.isSafeInteger(s.chain) && s.chain > 0) || (typeof s.chain === "string" && /^(eip155:)?[1-9]\d*$/.test(s.chain.trim()))) &&
+        typeof s.contract === "string" && ADDR.test(s.contract.toLowerCase()) && Number.isSafeInteger(c) && c >= 0;
+    });
   }
   // One run: its manifest names a "report" artifact with a sha-256. The report's bytes must match it
   // and its last json block must parse as list format v1. Resolves {status: "valid"|"invalid"|"missing"|"error"}.
@@ -100,62 +155,100 @@
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.arrayBuffer().then(function (buf) {
           return subtle.digest("SHA-256", buf).then(function (d) {
-            if (hex(d) !== str(a.hash).toLowerCase()) return { status: "invalid", job: job, why: "sha-256 does not match the manifest" };
-            var list;
-            try { list = normList(job, lastJsonBlock(new G.TextDecoder().decode(buf))); } catch (e) { list = null; }
-            return list ? { status: "valid", job: job, list: list, report: base + "files/" + path } : { status: "invalid", job: job, why: "no list block" };
+            var report = base + "files/" + path;
+            if (hex(d) !== str(a.hash).toLowerCase()) return { status: "invalid", job: job, report: report, why: "its sha-256 does not match the manifest" };
+            var j = null;
+            try { j = lastJsonBlock(new G.TextDecoder().decode(buf)); } catch (e) { j = null; }
+            if (j == null) return { status: "invalid", job: job, report: report, why: "it has no JSON block that parses" };
+            var list = isV1(j) ? normList(job, j) : null;
+            return list ? { status: "valid", job: job, list: list, report: report } : { status: "invalid", job: job, report: report, why: "its JSON block is not list format v1" };
           });
         });
       });
     }).catch(function (e) { return { status: e && e.status === 404 ? "missing" : "error", job: job }; });
   }
   var beats = {};
-  // Reads a heartbeat list: its schedule, then the union of its 7 newest valid runs.
-  // "checked" is the highest any of them reached. Unfinished, missing and invalid runs are skipped.
-  function heartbeat(id, signal) {
-    id = str(id).trim().toLowerCase();
-    if (!beats[id]) beats[id] = getJSON(SCHEDULES + id, signal).then(function (s) {
-      var info = heartbeatInfo(s);
-      if (!info) throw new Error("not a list");
-      var runs = (Array.isArray(s.latest) ? s.latest : []).filter(function (r) { return r && r.result && UUID.test(str(r.result.id)); })
-        .slice().sort(function (a, b) { return (Number(b.seq) || 0) - (Number(a.seq) || 0); });
-      return Promise.all(runs.map(function (r) { return readRun(str(r.result.id).toLowerCase(), signal); })).then(function (outs) {
-        var valid = outs.filter(function (o) { return o.status === "valid"; }).slice(0, NEWEST);
-        if (!valid.length && outs.some(function (o) { return o.status === "error"; })) throw new Error("runs unreadable");
-        var hides = Object.create(null), sources = {};
-        valid.forEach(function (o) {
-          Object.keys(o.list.hides).forEach(function (ref) { if (!hides[ref]) hides[ref] = o.list.hides[ref]; });
-          o.list.sources.forEach(function (src) {
-            var k = src.kind + "|" + src.chain + "|" + src.contract;
-            if (!sources[k] || src.checked > sources[k].checked) sources[k] = src;
+  var RETRY = 1500; // a run that failed in transit is read again after this, until the deadline
+  // Settles as soon as the 7 newest valid runs are known: every run newer than the 7th valid one has
+  // been read (valid, invalid or missing). Older runs still being read cannot change the list and are
+  // not waited for. A run that failed in transit is retried; while one that could still count has
+  // not been read, the list is not settled, and the deadline makes the whole list unreadable.
+  function newestValid(runs, d) {
+    return new Promise(function (resolve) {
+      var outs = runs.map(function () { return null; }), settled = false;
+      function evaluate() {
+        if (settled) return;
+        var valid = [], i;
+        for (i = 0; i < outs.length && valid.length < NEWEST; i++) {
+          if (!outs[i] || outs[i].status === "error") return;
+          if (outs[i].status === "valid") valid.push(outs[i]);
+        }
+        settled = true;
+        resolve({ valid: valid, outs: outs.slice(0, i) });
+      }
+      runs.forEach(function (job, i) {
+        (function attempt() {
+          if (settled || d.done) return;
+          readRun(job, d.signal).then(function (o) {
+            outs[i] = o;
+            evaluate();
+            if (o.status === "error" && !settled && !d.done && G.setTimeout) G.setTimeout(attempt, RETRY);
           });
-        });
-        return {
-          url: id, name: info.name, policy: info.policy, brief: info.brief, made: s.lastRunAt || null, schedule: id,
-          sources: Object.keys(sources).map(function (k) { return sources[k]; }), hides: hides,
-          runs: outs, used: valid.map(function (o) { return o.job; }), report: valid.length ? valid[0].report : "",
-        };
+        })();
       });
+      evaluate();
     });
-    beats[id].catch(function () { delete beats[id]; });
+  }
+  // Reads a heartbeat list: its schedule, then the union of its 7 newest valid runs, all within one
+  // 12 second deadline. "checked" is the highest any of them reached. Unfinished, missing and
+  // invalid runs are skipped. The result also names the newest published report, counted or not.
+  function heartbeat(id) {
+    id = str(id).trim().toLowerCase();
+    if (!beats[id]) {
+      var d = deadline(WAIT);
+      beats[id] = d.race(getJSON(SCHEDULES + id, d.signal).then(function (s) {
+        var info = heartbeatInfo(s);
+        if (!info) throw new Error("not a list");
+        var runs = (Array.isArray(s.latest) ? s.latest : []).filter(function (r) { return r && r.result && UUID.test(str(r.result.id)); })
+          .slice().sort(function (a, b) { return (Number(b.seq) || 0) - (Number(a.seq) || 0); })
+          .map(function (r) { return str(r.result.id).toLowerCase(); });
+        return newestValid(runs, d).then(function (u) {
+          var valid = u.valid, hides = Object.create(null), sources = {};
+          valid.forEach(function (o) {
+            Object.keys(o.list.hides).forEach(function (ref) { if (!hides[ref]) hides[ref] = o.list.hides[ref]; });
+            o.list.sources.forEach(function (src) {
+              var k = src.kind + "|" + src.chain + "|" + src.contract;
+              if (!sources[k] || src.checked > sources[k].checked) sources[k] = src;
+            });
+          });
+          var published = u.outs.filter(function (o) { return o.report; })[0] || null;
+          var left = s.runs && typeof s.runs === "object" ? s.runs.remaining : null;
+          return {
+            url: id, name: info.name, policy: info.policy, brief: info.brief, made: s.lastRunAt || null, schedule: id, heartbeat: true,
+            sources: Object.keys(sources).map(function (k) { return sources[k]; }), hides: hides,
+            runs: u.outs, used: valid.map(function (o) { return o.job; }), report: valid.length ? valid[0].report : "",
+            newest: published ? { job: published.job, report: published.report, counted: published.status === "valid", why: published.why || "" } : null,
+            remaining: typeof left === "number" && Number.isSafeInteger(left) && left >= 0 ? left : null,
+            detail: s,
+          };
+        });
+      }));
+      beats[id].catch(function () { delete beats[id]; });
+    }
     return beats[id];
   }
   // A list that is not read within WAIT counts as unreadable; data-fallback decides what happens then.
-  // One AbortSignal.timeout per list bounds all of that list's reads together, even a stalled body.
-  function within(p, signal) {
-    if (!signal) return p;
-    return Promise.race([p, new Promise(function (_, no) {
-      if (signal.aborted) no(new Error("timeout"));
-      else signal.addEventListener("abort", function () { no(new Error("timeout")); });
-    })]);
-  }
+  // Each list has one deadline (a plain timer) that bounds all of its reads together, even a stalled body.
   function load() {
     if (loaded) return loaded;
     loaded = Promise.all(settings.lists.map(function (url) {
-      var signal = G.AbortSignal && G.AbortSignal.timeout ? G.AbortSignal.timeout(WAIT) : null;
-      var read = UUID.test(url) ? heartbeat(url, signal)
-        : getJSON(url, signal).then(function (j) { return normList(url, j); });
-      return within(read, signal).catch(function () { return null; })
+      var read;
+      if (UUID.test(url)) read = heartbeat(url);
+      else {
+        var d = deadline(WAIT);
+        read = d.race(getJSON(url, d.signal).then(function (j) { return normList(url, j); }));
+      }
+      return read.catch(function () { return null; })
         .then(function (l) { return { url: url, list: l }; });
     })).then(function (rs) {
       state = { lists: [], skipped: [] };
@@ -320,8 +413,10 @@
   }
   var runsCache = {};
   function runsLeft(id) {
-    if (!runsCache[id]) runsCache[id] = Promise.resolve().then(function () { return G.fetch(SCHEDULES + id, G.AbortSignal?.timeout ? { signal: G.AbortSignal.timeout(12000) } : {}); })
-      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    if (runsCache[id]) return runsCache[id];
+    var d = deadline(WAIT);
+    runsCache[id] = d.race(Promise.resolve().then(function () { return G.fetch(SCHEDULES + id, d.signal ? { signal: d.signal } : {}); })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }))
       // Only a whole number >= 0 counts; missing, null, strings, fractions and the rest are unknown.
       .then(function (j) { var n = j && typeof j === "object" && j.runs && typeof j.runs === "object" ? j.runs.remaining : null; return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null; })
       .catch(function () { return null; });
@@ -420,11 +515,20 @@
     host.textContent = "";
     await Promise.all(st.lists.filter(l => l.schedule).map(async (list, i) => {
       if (i) host.appendChild(doc.createTextNode(" · "));
+      const runsText = n => n + (n === 1 ? " run left" : " runs left");
+      if (list.heartbeat) {
+        // A heartbeat's name is a stranger's text: plain text beside the link, never inside it.
+        host.appendChild(doc.createTextNode(list.name + ": "));
+        const a = el("a", list.remaining !== null ? runsText(list.remaining) : "Runs left unknown");
+        a.href = HEARTBEATS + list.schedule;
+        host.appendChild(a);
+        return;
+      }
       const a = el("a", list.name + ": runs left unknown");
       a.href = HEARTBEATS + list.schedule;
       host.appendChild(a);
       const n = await runsLeft(list.schedule);
-      if (n !== null) a.textContent = list.name + ": " + n + (n === 1 ? " run left" : " runs left");
+      if (n !== null) a.textContent = list.name + ": " + runsText(n);
     }));
   }
   // Hook a thread element that sidenotes.js has not set up yet: sidenotes.js 1.1 runs

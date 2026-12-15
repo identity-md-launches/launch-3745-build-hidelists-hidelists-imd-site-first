@@ -13,6 +13,9 @@
   var UR = "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe"; // ENS Universal Resolver: reverse(bytes,uint256)
   var ADDR = /^0x[0-9a-f]{40}$/i;
   var STATUS_ORDER = { active: 0, paused: 1 };
+  var DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  var DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  var UNREADABLE = "Runs unreadable. Reload to try again.";
 
   function $(id) { return doc.getElementById(id); }
   function el(tag, cls, text) {
@@ -35,8 +38,17 @@
       if (mins % 60 === 0) return "every " + mins / 60 + " hours";
       return "every " + mins + " min";
     }
-    var cron = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(str(c.cron).trim());
-    if (cron) return "every day at " + cron[2].padStart(2, "0") + ":" + cron[1].padStart(2, "0") + " " + (str(c.tz) || "UTC");
+    var expr = str(c.cron).trim().replace(/\s+/g, " "), tz = str(c.tz).trim() || "UTC";
+    var cron = /^(\d{1,2}) (\d{1,2}) \* \* (\*|[0-7]|sun|mon|tue|wed|thu|fri|sat)$/i.exec(expr);
+    if (cron && +cron[1] < 60 && +cron[2] < 24) {
+      var at = " at " + cron[2].padStart(2, "0") + ":" + cron[1].padStart(2, "0") + " " + tz;
+      if (cron[3] === "*") return "every day" + at;
+      var d = /^\d$/.test(cron[3]) ? +cron[3] % 7 : DAY_NAMES.indexOf(cron[3].toLowerCase());
+      return "every " + DAYS[d] + at;
+    }
+    // Any other schedule: say it as it is written.
+    if (expr) return "on the schedule " + expr + " (" + tz + ")";
+    if (str(c.every).trim()) return "on the schedule " + str(c.every).trim();
     return "on a schedule";
   }
   function ago(iso, now) {
@@ -124,23 +136,29 @@
   function cell(tr, label) { var td = el("td"); if (label) td.setAttribute("data-label", label); tr.appendChild(td); return td; }
 
   function buildRow(s, info, tbody) {
-    var id = info.id, r = runs(s);
+    var id = info.id;
     var tr = el("tr", "list"); tr.id = "list-" + id;
     var c1 = cell(tr);
     c1.appendChild(el("span", "name", info.name));
     c1.appendChild(el("span", "sub", info.policy.split(/\r?\n/)[0] || "No policy line in its brief."));
     var c2 = cell(tr, "Schedule:");
-    c2.appendChild(el("span", null, cadence(s.cadence)));
-    c2.appendChild(el("span", "sub", s.status === "active" ? ago(s.lastRunAt, now) : (ago(s.lastRunAt, now) + " · " + str(s.status || "stopped"))));
     var c3 = cell(tr, "Runs:");
-    if (r.left === 0) c3.appendChild(el("span", "frozen runs-text", "no runs left · frozen"));
-    else if (r.left != null && r.total) {
-      c3.appendChild(el("span", "runs-text", r.left + " of " + r.total + " runs left"));
-      var bar = el("span", "bar" + (r.left / r.total < 0.25 ? " low" : "")); bar.setAttribute("aria-hidden", "true");
-      bar.style.display = "block";
-      var fill = el("span"); fill.style.width = Math.min(100, Math.round(100 * r.left / r.total)) + "%";
-      bar.appendChild(fill); c3.appendChild(bar);
-    } else c3.appendChild(el("span", "sub", "runs left unknown"));
+    // Drawn from the collection at once, and again from the heartbeat's own record when it arrives.
+    function paintRuns(s) {
+      var r = runs(s);
+      c2.textContent = ""; c3.textContent = "";
+      c2.appendChild(el("span", null, cadence(s.cadence)));
+      c2.appendChild(el("span", "sub", s.status === "active" ? ago(s.lastRunAt, now) : (ago(s.lastRunAt, now) + " · " + str(s.status || "stopped"))));
+      if (r.left === 0) c3.appendChild(el("span", "frozen runs-text", "no runs left · frozen"));
+      else if (r.left != null && r.total) {
+        c3.appendChild(el("span", "runs-text", r.left + " of " + r.total + " runs left"));
+        var bar = el("span", "bar" + (r.left / r.total < 0.25 ? " low" : "")); bar.setAttribute("aria-hidden", "true");
+        bar.style.display = "block";
+        var fill = el("span"); fill.style.width = Math.min(100, Math.round(100 * r.left / r.total)) + "%";
+        bar.appendChild(fill); c3.appendChild(bar);
+      } else c3.appendChild(el("span", "sub", "runs left unknown"));
+    }
+    paintRuns(s);
     var c4 = cell(tr, "Started by:");
     var owner = str(s.owner);
     if (ADDR.test(owner)) {
@@ -148,7 +166,7 @@
       c4.appendChild(who);
       ensName(owner).then(function (n) { if (n) { who.textContent = n; who.className = ""; } });
     } else c4.appendChild(el("span", "sub", "unknown"));
-    var c5 = cell(tr, "Hides:");
+    var c5 = cell(tr, "Hides:"); c5.className = "hides";
     var hides = el("span", "count", "counting…"); c5.appendChild(hides);
     var c6 = cell(tr);
     var btn = el("button", "primary", "Use this list"); btn.type = "button";
@@ -159,11 +177,13 @@
     var use = el("tr", "use"); use.id = "use-" + id; use.hidden = true;
     var td = el("td"); td.colSpan = 6; use.appendChild(td);
     tbody.appendChild(use);
+    // One bounded read per row (hidelists.js gives every heartbeat read a 12 second deadline).
     var read = G.hidelists.heartbeat(id);
     read.then(function (l) {
       var n = Object.keys(l.hides).length;
       hides.className = ""; hides.textContent = n + (n === 1 ? " note" : " notes");
-    }, function () { hides.textContent = "runs unreadable"; });
+      if (l.detail && typeof l.detail === "object") { s = Object.assign({}, s, l.detail); paintRuns(s); }
+    }, function () { hides.className = "unreadable"; hides.textContent = UNREADABLE; });
     var built = false;
     btn.addEventListener("click", function () {
       var open = use.hidden;
@@ -218,13 +238,22 @@
     links.appendChild(add);
     li3.appendChild(links);
     li3.appendChild(el("p", "note", "Anyone can pay for more runs there."));
-    read.then(function (l) {
-      if (!l.report) { rep.textContent = "No valid report yet."; return; }
-      var a = el("a", null, "Newest report ↗");
-      a.href = l.report.replace("https://raw.githubusercontent.com/Identity-md/research/main/", "https://github.com/Identity-md/research/blob/main/");
+    function reportLink(label, url) {
+      var a = el("a", null, label);
+      a.href = url.replace("https://raw.githubusercontent.com/Identity-md/research/main/", "https://github.com/Identity-md/research/blob/main/");
       a.target = "_blank"; a.rel = "noopener";
-      rep.replaceWith(a);
-    }, function () { rep.textContent = "Its reports could not be read."; });
+      return a;
+    }
+    read.then(function (l) {
+      var n = l.newest;
+      if (!n) { rep.textContent = "No report yet."; return; }
+      var parts = [reportLink("Newest report ↗", n.report)];
+      if (!n.counted) {
+        parts.push(el("span", "sub", "It did not count: " + n.why + "."));
+        if (l.report) parts.push(reportLink("Newest counted report ↗", l.report));
+      }
+      rep.replaceWith.apply(rep, parts);
+    }, function () { rep.textContent = UNREADABLE; });
     ol.appendChild(li3);
     td.appendChild(ol);
   }
@@ -248,17 +277,11 @@
           return;
         }
         var tbody = $("lists-body");
-        // Rows need each heartbeat's runs (latest[]): read one at a time from its own URL.
-        return Promise.all(found.map(function (f) {
-          return G.fetch(API + "/" + encodeURIComponent(f.info.id), { cache: "no-cache" })
-            .then(function (r) { return r.ok ? r.json() : f.s; }).catch(function () { return f.s; })
-            .then(function (full) { return { s: Object.assign({}, f.s, full), info: f.info }; });
-        })).then(function (list) {
-          list.forEach(function (f) { buildRow(f.s, f.info, tbody); });
-          status.textContent = list.length + (list.length === 1 ? " list" : " lists") + " on IMD.";
-          $("lists-wrap").hidden = false;
-          $("frozen-note").hidden = false;
-        });
+        // Rows are drawn from the collection at once; each row then reads its own heartbeat.
+        found.forEach(function (f) { buildRow(f.s, f.info, tbody); });
+        status.textContent = found.length + (found.length === 1 ? " list" : " lists") + " on IMD.";
+        $("lists-wrap").hidden = false;
+        $("frozen-note").hidden = false;
       })
       .catch(function () {
         status.textContent = "Could not read the lists from IMD. Reload to try again.";

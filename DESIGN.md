@@ -39,17 +39,23 @@ buttons and inputs, and 2px for the bar.
 - **Lists table** (`#lists-table`, rows built in `app.js` `buildRow`). Columns: List (Georgia name + soft policy line),
   Schedule (cadence + "last ran 6 h ago", plus the status when not active), Runs ("23 of 30 runs left" + a 4px bar, `.bar.low`
   orange under 25%, or `.frozen` text at zero), Started by (mono short address, swapped for an ENS name when it resolves),
-  Hides ("counting…", then "N notes"), and a filled **Use this list** button (`aria-expanded`, `aria-controls`).
+  Hides ("counting…", then "N notes", or "Runs unreadable. Reload to try again." in `--warn` when that heartbeat's
+  bounded read fails), and a filled **Use this list** button (`aria-expanded`, `aria-controls`). Rows are drawn from the
+  schedules collection at once; each row then reads its own heartbeat once. At table widths the column headers, short
+  owner addresses and note counts never wrap (`white-space: nowrap`); ENS names and policy text do.
   The status line above it is a `role=status` line ("Reading heartbeats…", "N lists on IMD.", "No lists yet.", read error in `--warn`).
   The frozen-list note under the table shows only when rows exist.
 - **Use panel** (`tr.use`, tinted, full width): an ordered list of 3 steps. 1. A `pre` with the script line and **Copy line**
   (with a status line). 2. Two radio `fieldset`s, "Who to show (data-show)" and "If the list cannot be read (data-fallback)",
-  with 44px rows. 3. Cadence sentence, the full brief in a `pre` (text only), **Newest report ↗** and **Add runs ↗**.
+  with 44px rows. 3. Cadence sentence ("every day", "every Monday at 10:00 Asia/Seoul", or the schedule as written),
+  the full brief in a `pre` (text only), **Newest report ↗** (the newest published report; when it did not count, a soft
+  line says why and **Newest counted report ↗** follows) and **Add runs ↗**.
 - **Create form** (`.create`): two columns at desktop (fields 1fr, brief 1.25fr). Name input (inline error under it),
   policy text area (prefilled), brief text area (read-only, tinted), **Copy**, a filled link button **Open IMD's report form ↗**,
   and the paste instructions.
 - **Buttons**: min-height 2.75rem, 600 weight small text. Outline style by default; filled (`.primary`, `.button`) for the main
-  action. Hover only under `(hover: hover)`, and the colour transition only without reduced motion.
+  action. Hover only under `(hover: hover)`, and the colour transition only without reduced motion. An open row's
+  button reads **Close** in accent text on `--tint` (on `--paper` while hovered), never paper text on tint.
 - **Code / thread blocks**: tint background with a 3px tint-edge left border. Pre wraps (`pre-wrap`).
 - **Focus**: a 2px accent outline at 2px offset on every focusable element (`:focus-visible`).
 

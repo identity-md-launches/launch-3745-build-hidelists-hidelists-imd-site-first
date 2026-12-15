@@ -57,7 +57,11 @@ button.primary, .button { background: var(--accent); color: var(--paper) }
   button:hover { background: var(--tint) }
   button.primary:hover, .button:hover { background: var(--ink) }
 }
-button[aria-expanded="true"] { background: var(--tint) }
+/* the open row's Close: tinted, with accent text (the filled .primary look would put paper text on tint) */
+button.primary[aria-expanded="true"] { background: var(--tint); color: var(--accent) }
+@media (hover: hover) {
+  button.primary[aria-expanded="true"]:hover { background: var(--paper); color: var(--accent) }
+}
 
 /* lists table */
 table { width: 100%; border-collapse: collapse; font-size: var(--t-small); font-variant-numeric: tabular-nums }
@@ -67,6 +71,9 @@ td:last-child, th:last-child { padding-right: 0; text-align: right }
 .name { font: 600 var(--t-body)/1.35 Georgia, serif; display: block }
 .sub { color: var(--ink-soft); display: block }
 .count { color: var(--ink-soft) }
+.unreadable { color: var(--warn) }
+/* whole values on one line: column headers, short owner addresses and note counts */
+th, td .mono, td.hides .count, td.hides > span:not(.unreadable) { white-space: nowrap; overflow-wrap: normal }
 td .primary { white-space: nowrap }
 .runs-text { white-space: nowrap }
 .bar { height: 4px; background: var(--rule); border-radius: 2px; margin-top: var(--s1); max-width: 9rem }

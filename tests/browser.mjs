@@ -18,20 +18,21 @@ const RAW = "https://raw.githubusercontent.com/Identity-md/research/main/jobs/";
 const TESTED = "0acfbb02-667f-4ec2-ad7c-a3eea9c79aa5";
 const VITALIK = "0xd8da6bf26964af9d7eed9e03e53415d37aa96045";
 const live = { ...FIX.schedule, owner: VITALIK, latest: [{ seq: 4, result: { id: TESTED } }, ...FIX.schedule.latest] };
-const frozen = { ...FIX.schedule, id: "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4c", status: "exhausted", runs: { total: 10, remaining: 0 },
+const frozen = { ...FIX.schedule, id: "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4c", status: "exhausted", runs: { total: 10, remaining: 0 }, cadence: { cron: "0 10 * * 1", tz: "Asia/Seoul" },
   input: { objective: FIX.schedule.input.objective.replace("hidelist: calm notes", "hidelist: frozen list") }, lastRunAt: "2026-12-01T10:00:00.000Z" };
 const low = { ...FIX.schedule, id: "7f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4d", runs: { total: 30, remaining: 5 }, cadence: { every: "PT12H" },
-  input: { objective: FIX.schedule.input.objective.replace("hidelist: calm notes", "hidelist: low on runs") } };
+  input: { objective: "hidelist: low on runs\npolicy.\n\nHide scams only." } };
 const other = { id: "8f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4e", action: "job.open", status: "active", input: { objective: "weekly digest" } };
 const ALL = [frozen, live, low, other];
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type" };
 const proxy = process.env.HTTPS_PROXY ? { server: process.env.HTTPS_PROXY, bypass: "127.0.0.1,localhost" } : undefined;
 
-/** @param {import("playwright").Page} page @param {{empty?: boolean, stallList?: boolean}} o */
+/** @param {import("playwright").Page} page @param {{empty?: boolean, stallList?: boolean, stallDetail?: string}} o */
 async function prepare(page, o = {}) {
   await page.route(/^https:\/\/api\.imd\.fun\/schedules/, (route) => {
     const u = new URL(route.request().url());
     if (u.pathname === "/schedules") return route.fulfill({ headers: cors, json: { count: 4, schedules: o.empty ? [other] : ALL } });
+    if (o.stallDetail && u.pathname.endsWith(o.stallDetail)) return; // never answers
     const s = ALL.find((x) => x.id === u.pathname.split("/")[2]);
     return s ? route.fulfill({ headers: cors, json: s }) : route.fulfill({ status: 404, headers: cors, body: "" });
   });
@@ -73,6 +74,8 @@ for (const width of [1280, 390, 320]) {
   expect(await page.locator("tr.list").first().locator(".sub").first().textContent() === "hide threats, doxxing, scams, illegal content and spam. <img src=x onerror=alert(1)>", `${width}: policy line shown as text`);
   expect(await page.locator("img").count() === 0, `${width}: stranger text never becomes HTML`);
   expect((await page.locator("#list-6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4c").textContent() || "").includes("no runs left · frozen"), `${width}: frozen row says so`);
+  expect((await page.locator("#list-6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4c").textContent() || "").includes("every Monday at 10:00 Asia/Seoul"), `${width}: weekly cadence said in full`);
+  expect(await page.locator("#list-7f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4d .sub").first().textContent() === "Hide scams only.", `${width}: a policy heading on its own line shows the next line`);
   expect(await page.locator("#list-7f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4d .bar.low").count() === 1, `${width}: under a quarter of runs left draws the orange bar`);
   const first = page.locator(`#list-${FIX.schedule.id}`);
   expect((await first.textContent() || "").includes("27 of 30 runs left"), `${width}: runs left`);
@@ -93,6 +96,19 @@ for (const width of [1280, 390, 320]) {
   expect(await panel.getByRole("link", { name: "Add runs ↗" }).getAttribute("href") === `https://explorer.imd.fun/heartbeats/${FIX.schedule.id}`, `${width}: add runs link`);
   await panel.getByRole("link", { name: "Newest report ↗" }).waitFor({ timeout: 15000 }).then(() => expect(true, `${width}: newest report link`), () => expect(false, `${width}: newest report link`));
   expect((await panel.locator("pre").nth(1).textContent() || "").startsWith("hidelist: calm notes"), `${width}: full brief as plain text`);
+  // Close: accent text on the tint, measured with the pointer away from it
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(400); // past the .15 s background transition
+  const closeColors = await first.getByRole("button", { name: "Close" }).evaluate((b) => [getComputedStyle(b).color, getComputedStyle(b).backgroundColor]);
+  expect(JSON.stringify(closeColors) === JSON.stringify(["rgb(17, 92, 80)", "rgb(234, 241, 234)"]), `${width}: Close is accent #115c50 on tint #eaf1ea ${JSON.stringify(closeColors)}`);
+  if (width === 1280) {
+    // whole values on one line at table widths
+    const lines = await page.evaluate(() => Array.from(document.querySelectorAll("thead th:not(:has(.sr)), tr.list td .mono, tr.list td.hides span")).map((e) => {
+      const r = document.createRange(); r.selectNodeContents(e);
+      return { text: e.textContent, n: new Set(Array.from(r.getClientRects()).map((x) => Math.round(x.top))).size };
+    }));
+    expect(lines.every((l) => l.n <= 1), `${width}: headers, owner addresses and counts on one line ${JSON.stringify(lines.filter((l) => l.n > 1))}`);
+  }
   if (width !== 320) await page.screenshot({ path: join(out, `use-${width}.png`), fullPage: false, clip: undefined }).catch(() => {});
   // create form
   await page.locator("#copy-brief").click();
@@ -129,6 +145,23 @@ for (const width of [1280, 390, 320]) {
   expect(await page.locator("#lists-status").textContent() === "No lists yet.", "empty: says no lists yet");
   expect(await page.locator("#lists-empty-next").isVisible() && await page.locator("#thread").count() === 1, "empty: create link and working example remain");
   await page.screenshot({ path: join(out, "empty-390.png") });
+  await page.close();
+}
+
+// One heartbeat whose own record never answers: the table still draws from the collection at once,
+// and only that row says its runs are unreadable after the 12 s deadline.
+if (!args.includes("--skip-stall")) {
+  const page = await prepare(await browser.newPage({ viewport: { width: 390, height: 844 } }), { stallDetail: low.id });
+  await page.goto(server.url);
+  const t0 = Date.now();
+  await page.locator("tr.list").first().waitFor({ timeout: 5000 }).catch(() => {});
+  expect(await page.locator("tr.list").count() === 3 && await page.getByRole("button", { name: "Use this list" }).count() === 3, `stalled heartbeat: 3 rows and 3 use buttons after ${Date.now() - t0} ms`);
+  const lowRow = page.locator(`#list-${low.id}`);
+  await page.waitForFunction((id) => /Runs unreadable/.test(document.querySelector(`#list-${id}`)?.textContent || ""), low.id, { timeout: 20000 }).catch(() => {});
+  expect((await lowRow.locator("td.hides").textContent() || "").includes("Runs unreadable. Reload to try again."), `stalled heartbeat: its row says "Runs unreadable" after ${Math.round((Date.now() - t0) / 1000)} s`);
+  expect(!/counting/.test(await page.locator(`#list-${FIX.schedule.id}`).textContent() || ""), "stalled heartbeat: other rows counted");
+  await lowRow.getByRole("button", { name: "Use this list" }).click();
+  expect((await page.locator(`#use-${low.id}`).textContent() || "").includes("Runs unreadable. Reload to try again."), "stalled heartbeat: its panel stays usable and says so");
   await page.close();
 }
 

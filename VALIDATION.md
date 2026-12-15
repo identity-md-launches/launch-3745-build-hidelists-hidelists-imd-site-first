@@ -16,16 +16,17 @@
 
 | Command | Result |
 | --- | --- |
-| `npm run build` | passed. 8 files in `dist/`, 100,385 bytes; example list pins match; all `src`/`href` relative and present |
+| `npm run build` | passed. 8 files in `dist/`, 107,151 bytes; example list pins match; all `src`/`href` relative and present |
 | `npm run typecheck` | passed, exit 0 |
-| `npm test` (`tests/hidelists.test.mjs` + `tests/heartbeat.test.mjs`) | 27 of 27 passed |
+| `npm test` (`tests/hidelists.test.mjs` + `tests/heartbeat.test.mjs`) | 38 of 38 passed |
 | `node --test test/*.test.mjs` | 49 of 49 passed |
-| `node tests/browser.mjs --executable <chromium headless shell 1248> --rpc <mainnet endpoint>` | all passed (results below) |
+| `node tests/browser.mjs --executable <chromium headless shell 1248> --rpc <mainnet endpoint>` | 80 of 80 passed (results below) |
 | `node .imd/reads/skills/design-critic/scripts/taste.mjs --out test/scratch/taste` | 15 of 16 passed |
 
-The machine's Playwright wanted browser build 1259, and only 1248 was installed. The browser check and probe ran on
-headless shell 1248. For the probe this went through a shim in `test/scratch/`, set with `IMD_PLAYWRIGHT`, that passes
-`executablePath`. The `--rpc` option answered the page's two public RPC calls from a mainnet endpoint.
+The browser check ran on headless shell 1248 via `--executable`. For the probe (round 2) Playwright's own headless
+shell 1259 was installed outside the repository (`PLAYWRIGHT_BROWSERS_PATH` in a temp dir). The `--rpc` option answered
+the page's two public RPC calls from a mainnet endpoint; without it, publicnode answered 403 from this machine, which the
+page survives (it falls through to drpc) but the console logs as a failed resource.
 
 ### What the tests prove
 
@@ -38,7 +39,7 @@ newest run's report does not match its manifest hash.
 - Only the 7 newest of 9 valid runs count.
 - The last json block wins over a quoted earlier block.
 - Mixed `data-lists` (file URL and heartbeat id) works with `holders-first` review.
-- Fallback show: a schedule or report fetch that never answers is skipped after the deadline (fake `AbortSignal.timeout`),
+- Fallback show: a schedule or report fetch that never answers is skipped after the deadline (a fake `setTimeout` turns 12 s into 70 ms),
   the other list still applies, and the line says "list skipped: <id>".
 - Fallback hold: every note returns `{action:"hide", reason:"list unreadable"}`, and `line()` returns "Notes are held because a
   list could not be read. Reload to try again." With every list readable, hold behaves like show. A 404 file is unreadable too.
@@ -68,8 +69,9 @@ They were saved under `test/scratch/` and are not committed.
 
 ### Design probe (taste@1)
 
-Passed: render, layout, targets, contrast, casing, tracking, eyebrows, type-sizes (5 per width), type-faces (3 families,
-3 weights), glyphs, slogans, repetition, chrome, motion, share.
+Passed (round 2, final export): render, layout, targets, contrast, casing, tracking, eyebrows, type-sizes (5 per width),
+type-faces (3 families, 3 weights), glyphs, slogans, repetition, chrome, motion, share. The 390 first screen was viewed:
+title, lede, 01 Lists ("No lists yet." live) and the create form.
 
 Failed: **copy-budget**, 62 words at 390 against a bar of 60, and 97 at 1440 against 90. The 29-word lede is the only
 prose before the first section. The rest is the create form's prefilled policy text area (33 words), which the brief requires,
@@ -99,6 +101,31 @@ and which the probe counts as prose because the live state has no list rows. Lef
 | 7 | Low | `site/index.html:40`, `site/app.js:260` | First-screen copy over budget in the empty state. | The frozen note shows only with rows, and the empty-state line is now two links. 86 → 62 words. The rest is noted above. |
 | 8 | Low | `site/style.css:70-71` | At 1280, "Use this list" and "27 of 30 runs left" wrapped onto two lines. | `nowrap`. Viewed on the 1280 screenshot. |
 | 9 | Low | `site/index.html` head | Earlier review (low): no favicon, description or preview card. | Added `favicon.svg`, a description, og:title/description/image (`og.png`, 1200×630, viewed) and a twitter card. The probe's `share` check passed. |
+
+## Review round 2 (reopened findings)
+
+Each finding was first reproduced as a test against the previously accepted `dist/` (copied to `test/scratch/old/`):
+11 of the new tests failed there (the three earlier fallback tests and the new deadline test hang, because the old
+deadline needed `AbortSignal.timeout`), and all pass on the new build.
+
+| Finding | Where | Fix | Proof |
+| --- | --- | --- | --- |
+| Stalled/unreadable reports distort the 7-run union (high) | `site/hidelists.js:176` `newestValid` | Settles once every run newer than the 7th valid one is read; older pending runs are ignored and cancelled. A transport error is retried every 1.5 s; while a run that could still count is unread, the list stays unsettled and the deadline makes it unreadable. | `tests/heartbeat.test.mjs`: 8 runs with seq 1 stalled hides seq 8's spam under show and hold, no "list skipped"; seq 2 manifest always 503 → hold holds every note, show skips the list; one 503 then success → read again and counted. |
+| Backticks in the JSON end the fence (high) | `site/hidelists.js:111` `lastJsonBlock` | Fences are whole Markdown lines (``` or ~~~, closed by the same character at least as long); the body of the last `json` fence is parsed. | name `Calm ``` notes` run is valid and hides its ref; a json fence nested inside a ```` fence is not taken. |
+| Incomplete block displaces a valid run (high) | `site/hidelists.js:132` `isV1` | Heartbeat runs must be v1 as documented (name, entries, sources with kind/chain/contract/checked) before `normList`. File lists keep the old reading. | seq 8 `{"hidelists":1,"entries":[]}` is invalid; seq 7–1 used; seq 1's spam hidden. Three bad-source shapes rejected. |
+| Deadline disappears without `AbortSignal.timeout` (high) | `site/hidelists.js:85` `deadline` | One plain 12 s `setTimeout` per list (and per heartbeat read), `AbortController` cancels fetches where present, timer cleared on settle. `runsLeft` uses it too. | VM with `AbortSignal.timeout` undefined: hold gives the retry line, show gives "list skipped: stalled.json"; a 12000 ms timer was set. |
+| One stalled schedule hides the table (high) | `site/app.js:281`, `:147`, `:186` | Rows are drawn from the collection at once; each row makes one bounded `hidelists.heartbeat` read for count, runs refresh and report link; on failure the row and panel say "Runs unreadable. Reload to try again." | Browser: with one heartbeat record never answering, 3 rows and 3 buttons in ~15 ms; that row reads "Runs unreadable…" after 12 s; its panel opens and says so; other rows counted. |
+| Policy heading on its own line (high) | `site/hidelists.js:77` | A bare `policy.` takes the next non-empty line. | VM test and browser: row shows "Hide scams only.". |
+| Weekly cadence (high) | `site/app.js:38` `cadence` | Weekly cron (0–7 or sun–sat) → "every Monday at 10:00 Asia/Seoul"; other schedules are shown as written with their time zone. | `cadence` unit test; browser: frozen fixture row with `0 10 * * 1` Asia/Seoul. |
+| Heartbeat name inside a link (high) | `site/hidelists.js:513` `drawRuns` | Heartbeat lists: name as a text node, then a link "27 runs left" / "Runs left unknown". File lists keep their label. | VM test with inspectable nodes: `["calm notes: ", <a>27 runs left]`; goal suite's file-list label tests still pass. |
+| "Newest report" points to an older run (medium) | `site/hidelists.js:205`, `site/app.js:253` | `heartbeat()` also returns `newest` (newest published report, counted or not, with why). The panel links it as "Newest report ↗", says "It did not count: its sha-256 does not match the manifest." and adds "Newest counted report ↗". | Fixture: newest = seq 3 (`cccccccc…`), counted false; Hides still 2 notes. |
+| Kind 3 report promise (medium) | `site/index.html:93` | Second sentence removed. The paragraph now says "parent field" in plain text, because the `parent` code element became the probe's eyebrow above "Working example". | Probe eyebrows passes. |
+| Close label 1.11:1 (medium) | `site/style.css:60-63` | Expanded `.primary`: accent text on tint, and on paper while hovered. | Browser at 1280/390/320, pointer away: color rgb(17,92,80) on rgb(234,241,234), about 6.8:1 by the WCAG formula. |
+| Desktop columns split mid-word (medium) | `site/style.css:76` | Headers, short `.mono` owners and the count span don't wrap; ENS names and policy text still wrap. | Browser at 1280: every header, owner and count on one line; no horizontal scroll at 1280/390/320. |
+
+Harness changes: `tests/heartbeat.test.mjs` fakes `setTimeout` (12 s → 70 ms) instead of `AbortSignal.timeout`;
+`tests/hidelists.test.mjs` and `test/wrap.test.mjs` let the 12 s deadline run as a real, unref'd timer, because the manual
+timer queue in two `test/wrap.test.mjs` tests assumed the scan retry was the only timer.
 
 ## Completion
 

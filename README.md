@@ -27,13 +27,23 @@ with no reveal.
 - A heartbeat list is read like this. The script reads `api.imd.fun/schedules/<id>` and takes `latest[]`, newest first. For each run's job id
   it reads `raw.githubusercontent.com/Identity-md/research/main/jobs/<job>/_identitymd/manifest.json`, takes the
   artifact named `report` and fetches `files/<its path>`. The report's sha-256 must equal the manifest's hash.
-  The last fenced json block must parse and have `"hidelists": 1`. The list is the union of the 7 newest valid
-  runs, and `checked` is the highest of them. Unfinished, missing and invalid runs are skipped.
+  The last fenced json block (fences are whole Markdown lines, so backticks inside the JSON stay JSON) must parse and be
+  list format v1: `"hidelists": 1`, a `name`, `entries`, and `sources` that each have `kind`, `chain`, `contract` and
+  `checked`. The list is the union of the 7 newest valid runs, and `checked` is the highest of them. Unfinished,
+  missing and invalid runs are skipped.
+- The union settles as soon as every run newer than the 7th valid one has been read; older runs still loading are not
+  waited for. A run that fails in transit (HTTP 5xx, network error) is read again every 1.5 s; while a run that could
+  still count is unread, the list is not settled, and at the deadline the whole list is unreadable and `data-fallback` applies.
 - New `data-fallback`: `show` (default) shows notes when a list cannot be read within 12 seconds.
   `hold` shows the plain line "Notes are held because a list could not be read. Reload to try again." and
   no notes. This fixes the last review's medium finding, where a stalled list left "Reading notes…" forever.
-  The deadline is one `AbortSignal.timeout(12000)` per list, covering all of that list's reads.
-- New read-only helpers, used by the page: `hidelists.heartbeat(id)` and `hidelists.heartbeatInfo(schedule)`.
+  The deadline is one plain 12-second `setTimeout` per list, covering all of that list's reads, so it works in every
+  browser; an `AbortController`, where there is one, cancels the fetches still running when the list settles or times out.
+- New read-only helpers, used by the page: `hidelists.heartbeat(id)` (always bounded by the same 12 s deadline; it also names
+  the newest published report, counted or not) and `hidelists.heartbeatInfo(schedule)`. A `policy.` heading on its own line
+  takes the next non-empty line as the policy.
+- `drawRuns()` shows a heartbeat list's name as plain text beside a link that says only "27 runs left" (or "Runs left unknown").
+  File lists with a `schedule` keep their earlier "Name: N runs left" link.
 
 The page and script call only `api.imd.fun`, `raw.githubusercontent.com`, list file URLs a site names, and
 the two public RPCs `https://ethereum-rpc.publicnode.com` then `https://eth.drpc.org`. The page uses those RPCs for the
@@ -64,7 +74,7 @@ npm ci                       # dev tools from the lockfile: typescript, @types/n
 npm run build                # check pins and links, write dist/
 npm run preview              # serve dist/ at http://127.0.0.1:4173/ (PORT to change)
 npm run typecheck            # tsc --noEmit
-npm test                     # 27 interaction tests (no network)
+npm test                     # 38 interaction tests (no network)
 node --test test/*.test.mjs  # the goal's suite, 49 tests (no network)
 npx playwright install chromium && npm run test:browser   # browser check; add --executable <chromium> to use another build
 ```
@@ -78,11 +88,11 @@ Details in `VALIDATION.md`.
 
 | Check | Result |
 | --- | --- |
-| `npm run build` | passed: 8 files, 100,385 bytes |
+| `npm run build` | passed: 8 files, 107,151 bytes |
 | `npm run typecheck` | passed, exit 0 |
-| `npm test` | 27 of 27 passed |
+| `npm test` | 38 of 38 passed |
 | `node --test test/*.test.mjs` | 49 of 49 passed |
-| `tests/browser.mjs` (Chromium headless shell 1248, via `--executable`) | all passed at 1280, 390 and 320 px, plus the empty state and the stalled list (notes drawn after 12 s with "list skipped") |
+| `tests/browser.mjs` (Chromium headless shell 1248, via `--executable`, `--rpc`) | 80 of 80 passed at 1280, 390 and 320 px, plus the empty state, a stalled heartbeat record (rows at once, "Runs unreadable" on that row after 12 s) and a stalled list file (notes drawn after 12 s with "list skipped") |
 | design probe `taste.mjs` | 15 of 16; `copy-budget` is 62 words at 390 against a bar of 60, see `VALIDATION.md` |
 
 ## Omissions and limits
@@ -93,7 +103,6 @@ Details in `VALIDATION.md`.
   from GitHub, sha-256 checked).
 - **"Unfinished" means no manifest yet.** The script does not ask `api.imd.fun/jobs` for job status. A run whose
   manifest is missing is skipped.
-- **Browsers without `AbortSignal.timeout`** (before 2022) get no 12-second deadline. They behave as before.
 - **Copy uses the Clipboard API.** Where that is refused, the page selects the brief and asks the user to copy it by hand.
 - **Holder choices** put the IMD token (`0xD34a…63B7:1`) in `data-tokens` as an example. The panel says to replace it.
 - **Hosting** is done by the IMD publisher after this job. It must serve `/hidelists.js`, and other sites that load
@@ -105,4 +114,6 @@ Details in `VALIDATION.md`.
 
 This job changes `site/`, `dist/`, `scripts/build.mjs`, `scripts/pinned.mjs`, `scripts/serve.mjs`, `tests/`,
 `test/page.test.mjs`, `README.md`, `VALIDATION.md` and `DESIGN.md`. It adds about 170 KB, well under 8 MiB.
+Review round 2 changes `site/hidelists.js`, `site/app.js`, `site/style.css`, `site/index.html`, their copies in `dist/`,
+`tests/`, `test/wrap.test.mjs`, the three docs and `.imd-responses.json`: a few tens of KB.
 `.gitignore`, `package.json` and `package-lock.json` are unchanged. `node_modules/` and scratch files are not committed.
