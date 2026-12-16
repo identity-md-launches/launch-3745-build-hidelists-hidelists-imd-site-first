@@ -256,3 +256,30 @@ Complete for the stated scope, with these limits:
 - The copy-budget probe miss is explained above.
 - No screen reader, native zoom, WebKit/Firefox or device checks were done.
 - Hosting at hidelists.imd.site (the "Hosted" row) is done by the IMD publisher after this job. This job does not publish.
+
+## Review round 6 (2026-12-16)
+
+The previous attempt was rejected as `clone_failed` ("No space left on device" on the verifier's disk); not a defect in
+the work. Both findings were checked first.
+
+| Finding | Where | Reproduced | Fix | Proof |
+| --- | --- | --- | --- | --- |
+| An ENS execution error still stops RPC fallback (high) | `site/app.js:295` `ensName` | yes: the error branch returned "" on `code` 3 or a message containing "revert" | The error branch is now `if (j.error) continue;`: every JSON-RPC error, a revert included, sends the call to the next node at once. Only a `result` settles the name. A name-less owner now asks all four nodes. | `tests/review.mjs` case 1b now has MEV Blocker answer `{"error":{"code":3,"message":"execution reverted","data":"0x"}}` and Flashbots the ABI-encoded `vitalik.eth`: at 390 and 1280 "Started by" shows vitalik.eth and the nodes asked are `[rpc.mevblocker.io, rpc.flashbots.net]`. |
+| The builder guide leaves the iframe restriction unexplained (medium) | `site/integrate.txt:10` | yes: the reason line named only `script-src 'self'` | The reason line is now "imd's content security policy blocks scripts from other sites with script-src 'self' and prevents embedding imd pages in iframes with frame-ancestors 'none'." (2,838 characters in all, under 4,000) | `tests/builders.test.mjs` now also requires `frame-ancestors 'none'`. |
+
+Commands on the final source (Node 22.23, Playwright 1.66, Chromium headless shell 1259 with its missing system
+libraries unpacked from Ubuntu packages into the scratch directory):
+
+| Command | Result |
+| --- | --- |
+| `npm run build` | passed, `dist/` 138,856 bytes, `dist/hidelists.js.sha256` written |
+| `npm run typecheck` | passed, 0 errors |
+| `npm test` | 58 of 58 |
+| `node --test tests/builders.test.mjs` | 11 of 11 |
+| `node --test test/*.test.mjs` | 49 of 49 |
+| `node tests/review.mjs` | 12 of 12 |
+| `node tests/csp.mjs` | 13 of 13 |
+
+Not rerun in this round: `tests/browser.mjs` and the design probe `taste.mjs`. This round changes no markup, style or
+layout, only the ENS fallback branch and one line of `integrate.txt`.
+

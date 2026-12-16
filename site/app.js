@@ -292,13 +292,9 @@
           var j = await timed(RPCS[i], { method: "POST", headers: { "content-type": "application/json" },
             body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: UR, data: data }, "latest"] }) }, 12000);
           if (!j || typeof j !== "object") continue; // no answer: next RPC
-          if (j.error) {
-            // A revert means no primary name. Any other JSON-RPC error (rate limit, archive
-            // refusal, bad range) is this node refusing: ask the next one at once.
-            var em = j.error && typeof j.error === "object" ? j.error : {};
-            if (em.code === 3 || /revert/i.test(str(em.message))) return "";
-            continue;
-          }
+          // Any JSON-RPC error (revert, rate limit, archive refusal, bad range) from this node:
+          // ask the next one at once. Only an answer with a result settles the name.
+          if (j.error) continue;
           var hex = str(j.result).slice(2);
           if (hex.length < 192) return "";
           var off = parseInt(hex.slice(0, 64), 16) * 2, len = parseInt(hex.slice(off, off + 64), 16);

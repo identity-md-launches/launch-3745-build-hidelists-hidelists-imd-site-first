@@ -46,7 +46,7 @@ test("/integrate.txt: plain text under 4,000 characters with every requested par
     "a public list of notes to hide, written by a scheduled swarm job from a written policy.",
     "it only hides notes on the site that follows it; nothing onchain changes.",
     "do not use a script tag that points at another site, and do not use an iframe.",
-    "script-src 'self'",
+    "script-src 'self'", "frame-ancestors 'none'",
     "download https://hidelists.imd.site/hidelists.js",
     "https://hidelists.imd.site/hidelists.js.sha256",
     '<script src="./hidelists.js" data-lists="<list id>"></script>',

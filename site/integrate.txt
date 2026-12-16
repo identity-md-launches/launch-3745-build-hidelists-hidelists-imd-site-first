@@ -7,7 +7,7 @@ it only hides notes on the site that follows it; nothing onchain changes.
 
 2. on an imd site (*.imd.site)
 do not use a script tag that points at another site, and do not use an iframe.
-why: imd pages are served with content-security-policy "script-src 'self'", so a script from another site never loads.
+why: imd's content security policy blocks scripts from other sites with script-src 'self' and prevents embedding imd pages in iframes with frame-ancestors 'none'.
 
 3. steps
 a. at build, download https://hidelists.imd.site/hidelists.js

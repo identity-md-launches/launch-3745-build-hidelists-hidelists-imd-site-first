@@ -1,7 +1,7 @@
 // @ts-check
 // Review round 5 checks, all calls answered locally, at 390 and 1280 px:
 // 1. the "Started by" ENS lookup (td.by): a JSON-RPC refusal from MEV Blocker sends the call to Flashbots at
-//    once, and its answer is drawn; a revert still means "no primary name" and asks no further node.
+//    once, and its answer is drawn; an execution error (code 3, "execution reverted") from MEV Blocker does too.
 // 2. a scheduled file list in the working example: its name is plain text, only the run count is a link.
 // 3. Copy with the clipboard refused: the code block gets focus and exactly its text is selected.
 // node tests/review.mjs [--executable chromium-path]
@@ -70,17 +70,19 @@ for (const width of [390, 1280]) {
       `${width}: ENS JSON-RPC refusal goes to the next node at once: started "${await page.locator("tr.list td.by").first().textContent()}", nodes ${JSON.stringify(log)}, ${Date.now() - t0} ms`);
     await ctx.close();
   }
-  // 1b. ENS: a revert is "no primary name" and asks nothing further
+  // 1b. ENS: an execution error (code 3) at MEV Blocker also goes to the next node, and Flashbots' name is drawn
   {
     const ctx = await browser.newContext({ viewport: { width, height: 844 } });
     /** @type {string[]} */ const log = [];
-    await routes(ctx, () => ({ json: { error: { code: 3, message: "execution reverted" } } }), log);
+    await routes(ctx, (host) => host === "rpc.mevblocker.io" ? { json: { error: { code: 3, message: "execution reverted", data: "0x" } } }
+      : host === "rpc.flashbots.net" ? { json: { result: ENS_RESULT } } : null, log);
     const page = await ctx.newPage();
     await page.goto(server.url);
     await page.locator("tr.list").first().waitFor({ timeout: 15000 });
-    await page.waitForTimeout(1500);
+    const ok = await page.waitForFunction(() => /vitalik\.eth/.test(document.querySelector("tr.list td.by")?.textContent || ""), null, { timeout: 5000 }).then(() => true, () => false);
+    await page.waitForTimeout(1000);
     const started = await page.locator("tr.list td.by").first().textContent();
-    expect(JSON.stringify(log) === '["rpc.mevblocker.io"]' && /0xd8da…6045/.test(started || ""), `${width}: ENS revert means no name, one node asked: "${started}", nodes ${JSON.stringify(log)}`);
+    expect(ok && JSON.stringify(log) === '["rpc.mevblocker.io","rpc.flashbots.net"]' && /vitalik\.eth/.test(started || ""), `${width}: ENS execution error goes to the next node: "${started}", nodes ${JSON.stringify(log)}`);
     await ctx.close();
   }
   // 2 + 3. working example runs line; copy with clipboard refused

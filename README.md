@@ -150,6 +150,10 @@ Review round 5 (2026-12-16, final source): build passed, typecheck 0 errors, `np
 `tests/review.mjs` 12/12 (8 fail on the previous build), `tests/csp.mjs` all passed, `tests/browser.mjs --skip-stall` all
 passed, `taste.mjs` 16/16. Details in `VALIDATION.md`.
 
+Review round 6 (2026-12-16): every JSON-RPC error in the ENS lookup, a revert included, now goes to the next node;
+`integrate.txt` names both `script-src 'self'` and `frame-ancestors 'none'`. Build, typecheck, `npm test` 58/58,
+`test/*.test.mjs` 49/49, `tests/review.mjs` 12/12, `tests/csp.mjs` 13/13. Details in `VALIDATION.md`.
+
 ## Omissions and limits
 
 - **Live lists.** On 2026-12-15 `api.imd.fun` lists two hidelist heartbeats ("general" and the frozen "trial"); the design
