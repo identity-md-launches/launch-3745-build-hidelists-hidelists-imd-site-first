@@ -11,6 +11,7 @@
   --warn: #a8480f;
   --warn-fill: #d9752e;
   --focus: #115c50;
+  --mark: #d3e6d9;
   --s1: .25rem; --s2: .5rem; --s3: .8rem; --s4: 1.2rem; --s5: 2rem; --s6: 3rem;
   --t-small: .875rem; --t-body: 1rem; --t-h3: 1.2rem; --t-h2: 1.9rem; --t-h1: 3.6rem;
 }
@@ -28,6 +29,7 @@ h2::before { counter-increment: section; content: counter(section, decimal-leadi
 main { counter-reset: section }
 p, li { max-width: 46rem; text-wrap: pretty }
 .lede { margin: var(--s2) 0 0 }
+.builders { margin: var(--s2) 0 0; font-size: var(--t-small); color: var(--ink-soft) }
 section { border-top: 1px solid var(--rule); margin-top: var(--s5); padding-top: 1.6rem }
 a, code, #counts { color: var(--accent) }
 a { text-underline-offset: .18em }
@@ -92,8 +94,7 @@ td .add { display: block; width: fit-content; padding: var(--s1) 0 }
 .selection { background: var(--tint); border-left: 3px solid var(--tint-edge); padding: var(--s3) var(--s4); margin: 0 0 var(--s3) }
 .sel-head { margin: 0 0 var(--s2) }
 .sel-head strong { margin-right: var(--s2) }
-.sel-line { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center }
-.sel-line pre { flex: 1 1 20rem; margin: 0; background: var(--paper) }
+.selection pre { background: var(--paper) }
 .hint { display: block; color: var(--ink-soft); font-size: var(--t-small); margin-top: var(--s1) }
 .steps { margin: 0 0 var(--s2) }
 .steps li { margin: .3rem 0 }
@@ -112,6 +113,16 @@ legend { font-weight: 600; padding: 0 }
 .choices label { display: inline-flex; align-items: center; gap: var(--s2); min-height: 2.75rem; cursor: pointer }
 input[type="radio"] { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); margin: 0 }
 .row-actions { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); align-items: center }
+
+/* "use this list" and the selection line: two tabs, "Building on IMD" first */
+.tabs { margin-top: var(--s2) }
+.tablist { display: flex; flex-wrap: wrap; gap: var(--s1); border-bottom: 1px solid var(--tint-edge) }
+button.tab { border-radius: .35rem .35rem 0 0; border-bottom: 0; background: var(--paper); color: var(--accent) }
+button.tab[aria-selected="true"] { background: var(--accent); color: var(--paper) }
+@media (hover: hover) { button.tab[aria-selected="true"]:hover { background: var(--accent) } }
+.tabpanel pre { margin-top: var(--s2) }
+.tabpanel .note { margin: var(--s2) 0 0 }
+.tabpanel .mine { background: var(--mark); color: var(--ink); font-weight: 600 }
 
 /* create */
 .create { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: var(--s5) }

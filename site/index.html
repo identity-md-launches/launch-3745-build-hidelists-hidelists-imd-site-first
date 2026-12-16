@@ -6,6 +6,7 @@
 <title>hidelists: public lists of onchain messages to hide</title>
 <meta name="description" content="Public lists of onchain messages to hide. Each list is an IMD job that runs on a schedule. Sites choose their lists with one script line.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="text/plain" href="./integrate.txt" title="how to add a hide list to a site">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://hidelists.imd.site/">
 <meta property="og:title" content="hidelists">
@@ -16,25 +17,24 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#fcfbf6">
 <link rel="stylesheet" href="style.css">
+<noscript><style>#lists-status { display: none }</style></noscript>
 </head>
 <body>
 <a class="skip" href="#lists">Skip to the lists</a>
 <header>
   <h1>hidelists</h1>
   <p class="lede">Public lists of onchain messages to hide. Each list is a job the swarm runs on a schedule. Each site chooses its lists and its own rules. Nothing changes onchain.</p>
+  <p class="builders">Building on IMD, or with an agent? Start at <a href="./integrate.txt">for builders ↗</a></p>
 </header>
 <main>
 <section id="lists" aria-labelledby="lists-h">
   <h2 id="lists-h">Lists</h2>
   <p id="lists-status" class="status" role="status">Reading heartbeats from IMD…</p>
+  <noscript><p class="status">The lists are read live. See <a href="./integrate.txt">/integrate.txt</a> for how to list them.</p></noscript>
   <div id="lists-wrap" hidden>
     <div id="selection" class="selection" hidden>
       <p class="sel-head" aria-live="polite"><strong id="sel-count">2 lists selected</strong> <span class="note">A note is hidden if any of these lists hides it.</span></p>
-      <div class="sel-line">
-        <pre><code id="sel-line"></code></pre>
-        <button type="button" id="sel-copy">Copy line</button>
-        <span id="sel-status" class="ok" role="status"></span>
-      </div>
+      <div id="sel-tabs"></div>
     </div>
     <table id="lists-table">
       <caption class="sr">Hide lists on IMD, running ones first</caption>
@@ -89,7 +89,7 @@
 <section id="how" aria-labelledby="how-h">
   <h2 id="how-h">How it works</h2>
   <h3>The script line</h3>
-  <p>Load the script before <code>sidenotes.js</code> or any code that checks messages.</p>
+  <p>Load the script before <code>sidenotes.js</code> or any code that checks messages. On an IMD site, load a copy from the site’s own files instead; the steps are in <a href="./integrate.txt">for builders</a>.</p>
   <pre><code>&lt;script src="https://hidelists.imd.site/hidelists.js"
   data-lists="&lt;heartbeat id&gt;, /lists/example.json"
   data-tokens="0xD34a99Bc0f67aE1bbd63C660e6d0b0dd03E263B7:1"
@@ -119,7 +119,7 @@
   </div>
 </section>
 </main>
-<footer><p>Reads only api.imd.fun, GitHub and two public Ethereum RPCs. No wallet, no transactions.</p></footer>
+<footer><p>Reads only api.imd.fun, GitHub and public Ethereum nodes. No wallet, no transactions. <a href="./integrate.txt">for builders ↗</a></p></footer>
 <script src="./hidelists.js" data-lists="lists/example.json"></script>
 <script>
 const runs = document.getElementById("runs");
@@ -138,8 +138,19 @@ const hash = "0x1f8585e42b6b597b0c8ebe77dd71e5418e69d35d16656f7983947ff241a84001
 const topic = "0x94d608d7839641065dab138f6f1de153b120f8e2ab086f1b58f7a91c50e0197c";
 const counts = document.getElementById("counts");
 
+// Public Ethereum nodes, in order: the first two serve old blocks to a browser, publicnode and drpc are
+// later fallbacks. A 403, a 429, a 400 (such as a range limit), a body that is not JSON or a JSON-RPC
+// error moves the call to the next node at once; only a node that does not answer waits 12 s.
+const NODES = ["https://rpc.mevblocker.io", "https://rpc.flashbots.net", "https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"];
+// No log request ever spans more than 2,000 blocks (the thread reads one block per request).
+const SPAN = 2000;
+
 async function rpc(method, params) {
-  for (const url of ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"]) {
+  if (method === "eth_getLogs") {
+    const range = Number(params[0].toBlock) - Number(params[0].fromBlock) + 1;
+    if (!(range >= 1 && range <= SPAN)) throw new Error("Log range over " + SPAN + " blocks");
+  }
+  for (const url of NODES) {
     // A 12 s deadline from a plain timer; an AbortController, where there is one, cancels the request.
     const G = globalThis;
     const controller = G.AbortController ? new G.AbortController() : null;
@@ -167,7 +178,7 @@ async function rpc(method, params) {
         if (method === "eth_getLogs" && (!Array.isArray(reply.result) || !reply.result.length)) continue;
         if (reply.result != null) return reply.result;
       }
-    } catch { /* Try the other public RPC. */ } finally { if (G.clearTimeout) G.clearTimeout(timer); }
+    } catch { /* Try the next node. */ } finally { if (G.clearTimeout) G.clearTimeout(timer); }
   }
   throw new Error("RPC unavailable");
 }

@@ -50,7 +50,8 @@ function makeDoc(scriptAttrs) {
 // ---- fetch stub: lists by URL, eth_call by data, schedules ----
 // decimals[token]: a number, "down" (HTTP 503 on both RPCs), "malformed" (result "0x") or absent
 // (execution reverted). erc165[token]: true/false answer to supportsInterface(0x80ac58cd), absent
-// reverts. down: { balance: true } makes every balanceOf a 503 on both RPCs; rpc1Down: first RPC 503.
+// reverts. down: { balance: true } makes every balanceOf a 503 on every node; rpc1Down: first node 503.
+const NODES = ["https://rpc.mevblocker.io", "https://rpc.flashbots.net", "https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"];
 function makeFetch({ files = {}, balances = {}, decimals = {}, erc165 = {}, runs = {}, down = {}, rpc1Down = false, schedule }) {
   const calls = [], rpcData = [];
   const fetch = async (url, opts = {}) => {
@@ -62,11 +63,11 @@ function makeFetch({ files = {}, balances = {}, decimals = {}, erc165 = {}, runs
       if (schedule) return json(schedule(id));
       return id in runs ? json({ id, runs: { remaining: runs[id] } }) : json({}, 404);
     }
-    if (url === "https://ethereum-rpc.publicnode.com" || url === "https://eth.drpc.org") {
+    if (NODES.includes(url)) {
       const { params } = JSON.parse(opts.body);
       const { to, data } = params[0];
       rpcData.push(data.slice(0, 10));
-      if (rpc1Down && url === "https://ethereum-rpc.publicnode.com") return json({}, 503);
+      if (rpc1Down && url === NODES[0]) return json({}, 503);
       const word = (v) => "0x" + BigInt(v).toString(16).padStart(64, "0");
       if (data === "0x313ce567") {
         const d = decimals[to];
@@ -317,7 +318,7 @@ test("provider failure: balanceOf down on both RPCs is not a holder; first RPC d
   const { hl: h2, calls } = load({ "data-show": "holders-only", "data-tokens": T18 + ":1" }, holderNet({ rpc1Down: true }));
   assert.deepEqual(await who(h2, OTHER), SHOW);
   assert.deepEqual(await who(h2, HOLDER), NOT);
-  assert.ok(calls.includes("https://eth.drpc.org"));
+  assert.ok(calls.includes(NODES[1]));
 });
 
 test("list precedence: a list's hide wins over a holder in both holder modes", async () => {
@@ -401,7 +402,7 @@ test("same-page holder transfers and RPC recovery are rechecked", async () => {
   down.balance = false;
   balances[TOKEN][HOLDER] = 1n;
   assert.deepEqual(plain(await second.hl.check(noteRef(2), HOLDER, 11)), SHOW);
-  assert.equal(second.calls.length, 3);
+  assert.equal(second.calls.length, NODES.length + 1, "every node once while down, then one answer");
 });
 
 test("a hung balanceOf attempt expires and falls back", async () => {
@@ -417,5 +418,5 @@ test("a hung balanceOf attempt expires and falls back", async () => {
   const active = who(hl, HOLDER);
   await tick(25);
   assert.deepEqual(await active, SHOW);
-  assert.deepEqual(calls, ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"]);
+  assert.deepEqual(calls, [NODES[0], NODES[1]]);
 });

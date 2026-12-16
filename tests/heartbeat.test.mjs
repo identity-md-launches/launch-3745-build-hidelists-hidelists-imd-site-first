@@ -258,7 +258,7 @@ test("the page sets text only: no innerHTML, no wallet, only the allowed hosts",
     assert.doesNotMatch(src, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|window\.ethereum|eth_requestAccounts|eth_send|personal_sign|wallet_/);
   }
   const hosts = [...APP.matchAll(/https:\/\/([a-z0-9.-]+)/g)].map((m) => m[1]).filter((h, i, a) => a.indexOf(h) === i).sort();
-  assert.deepEqual(hosts, ["api.imd.fun", "eth.drpc.org", "ethereum-rpc.publicnode.com", "explorer.imd.fun", "github.com", "hidelists.imd.site", "raw.githubusercontent.com"]);
+  assert.deepEqual(hosts, ["api.imd.fun", "eth.drpc.org", "ethereum-rpc.publicnode.com", "explorer.imd.fun", "github.com", "hidelists.imd.site", "name.imd.site", "raw.githubusercontent.com", "rpc.flashbots.net", "rpc.mevblocker.io", "sidenotes.imd.site"]);
 });
 
 // ---- review round 2: settling the union, fences, v1 shape, deadlines, drawRuns, policy, cadence ----
@@ -458,7 +458,7 @@ test("the working example reads its RPCs without AbortSignal.timeout, and a stal
     fetch: (/** @type {string} */ url, /** @type {any} */ o) => {
       if (url === "policy/general.txt") return Promise.resolve({ ok: true, text: async () => "p" });
       urls.push(url);
-      if (url.includes("publicnode")) return new Promise(() => {}); // the first RPC never answers
+      if (url.includes("mevblocker")) return new Promise(() => {}); // the first node never answers
       const { method } = JSON.parse(o.body);
       return Promise.resolve({ ok: true, json: async () => ({ result: method === "eth_call" ? "0x" + w(0) + w(0) + w(0) : [] }) });
     },
@@ -466,7 +466,7 @@ test("the working example reads its RPCs without AbortSignal.timeout, and a stal
   });
   for (let i = 0; i < 50 && nodes.counts.textContent == null; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(nodes.counts.textContent, "No notes yet.", "the second RPC answered after the first timed out");
-  assert.deepEqual(urls, ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"]);
+  assert.deepEqual(urls, ["https://rpc.mevblocker.io", "https://rpc.flashbots.net"]);
   assert.ok(asked.includes(12000));
 });
 

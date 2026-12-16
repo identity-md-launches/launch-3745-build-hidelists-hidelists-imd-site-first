@@ -1,8 +1,9 @@
 // @ts-check
 // Static export: checks the pinned list files and the list format, checks every page asset is
-// referenced relatively, then copies site/ to dist/ unchanged.
+// referenced relatively and the builder files are in shape, then copies site/ to dist/ unchanged and
+// writes dist/hidelists.js.sha256: the hex sha-256 of the served hidelists.js, one line.
 import { createHash } from "node:crypto";
-import { cp, readFile, readdir, rm } from "node:fs/promises";
+import { cp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { PINNED, listProblems } from "./pinned.mjs";
 
@@ -24,10 +25,16 @@ for (const m of html.matchAll(/(?:src|href)="([^"#]+)"/g)) {
   if (u.startsWith("/")) { console.error(`index.html: ${u} is root-relative; use a relative URL`); failed = true; continue; }
   try { await readFile(join(site, u.replace(/^\.\//, ""))); } catch { console.error(`index.html: ${u} is missing from site/`); failed = true; }
 }
+const integrate = await readFile(join(site, "integrate.txt"), "utf8");
+if (integrate.length >= 4000) { console.error(`site/integrate.txt: ${integrate.length} characters, must be under 4,000`); failed = true; }
+const llms = (await readFile(join(site, "llms.txt"), "utf8")).replace(/\n$/, "").split("\n");
+if (llms.length !== 3 || !llms[2].includes("/integrate.txt")) { console.error("site/llms.txt: must be three lines, the last pointing at /integrate.txt"); failed = true; }
+try { await readFile(join(site, "hidelists.js.sha256")); console.error("site/hidelists.js.sha256: written at build into dist/ only; remove it from site/"); failed = true; } catch { /* as it should be */ }
 if (failed) process.exit(1);
 
 await rm(dist, { recursive: true, force: true });
 await cp(site, dist, { recursive: true });
+await writeFile(join(dist, "hidelists.js.sha256"), sha(await readFile(join(dist, "hidelists.js"))) + "\n");
 
 /** @param {string} dir @returns {Promise<string[]>} */
 async function walk(dir) {

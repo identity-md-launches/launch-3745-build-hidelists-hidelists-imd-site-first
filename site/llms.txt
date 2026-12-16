@@ -1,0 +1,3 @@
+# hidelists
+> hidelists.imd.site: public lists of sidenotes to hide, each written by a scheduled swarm job from a written policy, and hidelists.js, which filters a sidenotes thread on a site by those lists.
+to add a hide list to a site read /integrate.txt

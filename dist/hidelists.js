@@ -7,7 +7,9 @@
 (function (G) {
   "use strict";
   var VERSION = 1;
-  var RPCS = ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"];
+  // Public Ethereum nodes, in order. The first two serve old blocks to a browser; publicnode and drpc
+  // (which refuse archive reads with 403 and rate-limit with 429) are later fallbacks.
+  var RPCS = ["https://rpc.mevblocker.io", "https://rpc.flashbots.net", "https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"];
   var SCHEDULES = "https://api.imd.fun/schedules/";
   var HEARTBEATS = "https://explorer.imd.fun/heartbeats/";
   var RAW = "https://raw.githubusercontent.com/Identity-md/research/main/jobs/";
@@ -345,7 +347,9 @@
     }).catch(() => false);
   }
 
-  // A slow provider must not hold up the next one, even during JSON decoding.
+  // A slow provider must not hold up the next one, even during JSON decoding. Any refusal (403, 429,
+  // 400 such as a range limit, another non-2xx status, a body that is not JSON, or a JSON-RPC error)
+  // moves the same call to the next node at once; only a node that does not answer waits 12 s.
   async function rpc(method, params, decode) {
     for (const url of RPCS) {
       const controller = G.AbortController && new G.AbortController();

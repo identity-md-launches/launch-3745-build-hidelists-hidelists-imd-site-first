@@ -57,7 +57,7 @@ async function prepare(page, o = {}) {
 
 await mkdir(out, { recursive: true });
 const server = await serve(new URL("../dist", import.meta.url).pathname);
-const ALLOWED = ["127.0.0.1", "ethereum-rpc.publicnode.com", "eth.drpc.org", "api.imd.fun", "raw.githubusercontent.com"];
+const ALLOWED = ["127.0.0.1", "rpc.mevblocker.io", "rpc.flashbots.net", "ethereum-rpc.publicnode.com", "eth.drpc.org", "api.imd.fun", "raw.githubusercontent.com"];
 let failures = 0;
 const expect = (/** @type {boolean} */ ok, /** @type {string} */ what) => { console.log(`${ok ? "pass" : "FAIL"}  ${what}`); if (!ok) failures++; };
 const browser = await chromium.launch({ executablePath: opt("--executable") || undefined, proxy });
@@ -91,15 +91,41 @@ for (const width of [1280, 390, 320]) {
   await first.getByRole("button", { name: "Use this list" }).click();
   const panel = page.locator(`#use-${FIX.schedule.id}`);
   expect(await panel.isVisible(), `${width}: use panel opens under its row`);
-  const code = panel.locator("pre code");
-  expect((await code.textContent() || "").includes(`data-lists="${FIX.schedule.id}"`), `${width}: line carries the heartbeat id`);
+  // step 1: two tabs, "Building on IMD" selected first
+  const tabNames = await panel.getByRole("tab").allTextContents();
+  const imdTab = panel.getByRole("tab", { name: "Building on IMD" }), otherTab = panel.getByRole("tab", { name: "Any other site" });
+  expect(JSON.stringify(tabNames) === JSON.stringify(["Building on IMD", "Any other site"]) && await imdTab.getAttribute("aria-selected") === "true",
+    `${width}: step 1 has two tabs, "Building on IMD" selected first ${JSON.stringify(tabNames)}`);
+  const code = panel.locator("[role=tabpanel]:not([hidden]) pre code");
+  const want = `add moderation with the hide list "calm notes": copy https://hidelists.imd.site/hidelists.js into this site's own files at build, check its sha-256 against https://hidelists.imd.site/hidelists.js.sha256, and load it from ./hidelists.js with data-lists="${FIX.schedule.id}". it filters the sidenotes thread on the page. imd sites cannot load scripts from other sites. full steps: https://hidelists.imd.site/integrate.txt`;
+  expect(await code.textContent() === want, `${width}: "Building on IMD" shows the brief text with the list's name and id`);
+  const snLink = panel.locator("[role=tabpanel]:not([hidden])").getByRole("link", { name: "sidenotes ↗" });
+  expect(await snLink.getAttribute("href") === "https://sidenotes.imd.site" && (await panel.locator("[role=tabpanel]:not([hidden]) p.note").textContent()) === "No comments on the site yet? sidenotes ↗ has the same kind of text for adding the thread.",
+    `${width}: under it, the sidenotes line and link`);
+  await panel.locator("[role=tabpanel]:not([hidden])").getByRole("button", { name: "Copy the text for your brief" }).click();
+  await page.waitForTimeout(200);
+  const copiedBrief = await page.evaluate(() => navigator.clipboard.readText().catch(() => ""));
+  expect(copiedBrief === want || /Select and copy/.test(await panel.locator("[role=tabpanel]:not([hidden]) .ok").textContent() || ""), `${width}: copy the brief text`);
+  // keyboard: the arrow key moves to "Any other site"
+  await imdTab.focus();
+  await page.keyboard.press("ArrowRight");
+  expect(await otherTab.getAttribute("aria-selected") === "true" && await page.evaluate(() => document.activeElement?.textContent) === "Any other site", `${width}: ArrowRight selects and focuses "Any other site"`);
+  const three = (await code.textContent() || "").split("\n");
+  expect(three.length === 3 && three[0] === '<script src="https://sidenotes.imd.site/sidenotes.js" defer></script>' && three[1] === '<div data-sidenotes="https://name.imd.site"></div>'
+    && three[2] === `<script src="https://hidelists.imd.site/hidelists.js" data-lists="${FIX.schedule.id}"></script>`, `${width}: "Any other site" shows the three lines ${JSON.stringify(three)}`);
+  const mark = await code.locator(".mine").evaluate((e) => [e.textContent, getComputedStyle(e).backgroundColor]);
+  expect(mark[0] === three[2] && mark[1] === "rgb(211, 230, 217)", `${width}: the third line is highlighted ${JSON.stringify(mark)}`);
+  expect(await panel.locator("[role=tabpanel]:not([hidden]) p.note").textContent() === "The first two lines are sidenotes. The third turns this list on. Already have sidenotes? Copy only the third.", `${width}: the line under the three`);
   await panel.getByLabel("Holders only").check();
   await panel.getByLabel("Hold notes and say so").check();
   const line = await code.textContent() || "";
   expect(line.includes('data-show="holders-only"') && line.includes('data-fallback="hold"'), `${width}: choices update the line`);
+  await imdTab.click();
+  const imdLine = await code.textContent() || "";
+  expect(imdLine.includes(`data-lists="${FIX.schedule.id}" data-tokens=`) && imdLine.includes('data-show="holders-only" data-fallback="hold".'), `${width}: choices update the brief text too`);
   expect(await panel.getByRole("link", { name: "Add runs ↗" }).getAttribute("href") === `https://explorer.imd.fun/heartbeats/${FIX.schedule.id}`, `${width}: add runs link`);
   await panel.getByRole("link", { name: "Newest report ↗" }).waitFor({ timeout: 15000 }).then(() => expect(true, `${width}: newest report link`), () => expect(false, `${width}: newest report link`));
-  expect((await panel.locator("pre").nth(1).textContent() || "").startsWith("hidelist: calm notes"), `${width}: full brief as plain text`);
+  expect((await panel.locator("pre").nth(2).textContent() || "").startsWith("hidelist: calm notes"), `${width}: full brief as plain text`);
   // Close: accent text on the tint, measured with the pointer away from it
   await page.mouse.move(0, 0);
   await page.waitForTimeout(400); // past the .15 s background transition
@@ -125,7 +151,7 @@ for (const width of [1280, 390, 320]) {
   // the working example still reads the live thread through hidelists.js
   await page.waitForFunction(() => document.getElementById("counts")?.textContent !== "Reading notes…", null, { timeout: 30000 }).catch(() => {});
   const counts = await page.locator("#counts").textContent();
-  expect(counts !== "Reading notes…", `${width}: example thread settled: "${counts}" / ${await page.locator("#notes p").count()} notes drawn`);
+  expect(counts === "1 note hidden: spam" && await page.locator("#notes p").count() > 0, `${width}: example thread drawn from the public nodes: "${counts}" / ${await page.locator("#notes p").count()} notes drawn`);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow <= 0, `${width}: no horizontal scroll (${overflow}px)`);
   expect(errors.length === 0, `${width}: no console errors ${JSON.stringify(errors)}`);
@@ -242,14 +268,24 @@ for (const width of [1280, 390]) {
   expect(await page.locator("#selection").isHidden(), `${width}: one tick shows nothing`);
   await ticks.nth(2).check();
   const ids = await page.locator("tr.list").evaluateAll((trs) => trs.map((t) => t.id.slice(5)));
-  const line = await page.locator("#sel-line").textContent();
-  expect(await page.locator("#selection").isVisible() && await page.locator("#sel-count").textContent() === "2 lists selected"
-    && line === `<script src="https://hidelists.imd.site/hidelists.js" data-lists="${ids[0]}, ${ids[2]}"></script>`, `${width}: two ticks: "2 lists selected" and ${line}`);
+  const sel = page.locator("#selection");
+  await sel.getByRole("tab", { name: "Building on IMD" }).click();
+  const selCode = sel.locator("[role=tabpanel]:not([hidden]) pre code");
+  const selImd = await selCode.textContent() || "";
+  expect(await sel.isVisible() && await page.locator("#sel-count").textContent() === "2 lists selected"
+    && selImd.startsWith("add moderation with the hide lists \"") && selImd.includes(`data-lists="${ids[0]}, ${ids[2]}"`), `${width}: two ticks: "2 lists selected", "Building on IMD": ${selImd.slice(0, 80)}…`);
+  await sel.getByRole("tab", { name: "Any other site" }).click();
+  const line = (await selCode.textContent() || "").split("\n")[2];
+  expect(line === `<script src="https://hidelists.imd.site/hidelists.js" data-lists="${ids[0]}, ${ids[2]}"></script>`, `${width}: "Any other site": the third line is ${line}`);
+  const openPanels = await page.locator("tr.use:not([hidden]) [role=tab][aria-selected=true]").allTextContents();
+  expect(openPanels.every((t) => t === "Any other site"), `${width}: every tab group follows the same choice ${JSON.stringify(openPanels)}`);
   expect((await page.locator("#selection").textContent() || "").includes("A note is hidden if any of these lists hides it."), `${width}: the selection note`);
-  await page.locator("#sel-copy").click();
+  await sel.locator("[role=tabpanel]:not([hidden])").getByRole("button", { name: "Copy the three lines" }).click();
   await page.waitForTimeout(200);
   const copied = await page.evaluate(() => navigator.clipboard.readText().catch(() => ""));
-  expect(copied === line || /Select and copy/.test(await page.locator("#sel-status").textContent() || ""), `${width}: copy: "${await page.locator("#sel-status").textContent()}"`);
+  const selStatus = await sel.locator("[role=tabpanel]:not([hidden]) .ok").textContent();
+  expect(copied === await selCode.textContent() || /Select and copy/.test(selStatus || ""), `${width}: copy: "${selStatus}"`);
+  await sel.getByRole("tab", { name: "Building on IMD" }).click();
   if (width === 1280) await page.screenshot({ path: join(out, "job-1280.png"), fullPage: false });
   // the stacked card at 390: name, policy, schedule, runs with bar and add runs, started by, hides, use this list
   if (width === 390) {

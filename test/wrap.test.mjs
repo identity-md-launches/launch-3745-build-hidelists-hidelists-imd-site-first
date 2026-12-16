@@ -12,8 +12,10 @@ const HL = readFileSync(new URL("../site/hidelists.js", import.meta.url), "utf8"
 const SN_JS = readFileSync(new URL("./fixtures/sidenotes-1.1.js.txt", import.meta.url), "utf8");
 const SN = "0x6225e2eacdf209fa4c28c14e645135176b805898";
 const TOKEN = "0xd34a99bc0f67ae1bbd63c660e6d0b0dd03e263b7";
-const RPC1 = "https://ethereum-rpc.publicnode.com";
-const RPC2 = "https://eth.drpc.org";
+// hidelists.js asks mevblocker, flashbots, publicnode, drpc in order; the sidenotes.js 1.1 fixture asks
+// publicnode, then drpc. rpc1Down takes down the first node of each.
+const NODES = ["https://rpc.mevblocker.io", "https://rpc.flashbots.net", "https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"];
+const RPC1 = NODES[0], RPC1_SN = NODES[2];
 const SCHED = "0b6f2c1e-6a5d-4c8e-9f3a-2d1b7c4e5f60";
 const LIST_URL = "/lists/example.json";
 const NO_WAY_IN = "hidelists: sidenotes.js gives no way in here, so this thread is not filtered.";
@@ -102,8 +104,8 @@ function makeNet({ notes, list, balances = {}, runs = {}, rpc1Down = false, list
       const id = url.slice("https://api.imd.fun/schedules/".length);
       return id in runs ? json({ id, runs: { remaining: runs[id] } }) : json({}, 404);
     }
-    if (url === RPC1 && rpc1Down) return json({}, 503);
-    if (url === RPC1 || url === RPC2) {
+    if ((url === RPC1 || url === RPC1_SN) && rpc1Down) return json({}, 503);
+    if (NODES.includes(url)) {
       const { method, params } = JSON.parse(opts.body);
       methods.push(method);
       const ok = (result) => json({ jsonrpc: "2.0", id: 1, result });
@@ -184,7 +186,7 @@ async function until(fn, what, ms = 3000) {
   }
 }
 function onlyAllowed(calls, schedules = []) {
-  const allowed = new Set([LIST_URL, RPC1, RPC2, ...schedules.map((s) => "https://api.imd.fun/schedules/" + s)]);
+  const allowed = new Set([LIST_URL, ...NODES, ...schedules.map((s) => "https://api.imd.fun/schedules/" + s)]);
   const bad = [...new Set(calls)].filter((u) => !allowed.has(u));
   assert.deepEqual(bad, [], "only the list, the two RPCs and the schedule status are fetched");
 }
@@ -305,7 +307,7 @@ test("a list name or note text holding <img onerror> stays text; the only addres
   assert.equal(a.href, "https://explorer.imd.fun/heartbeats/" + SCHED);
   assert.ok(![...p.doc.body.all(), ...p.doc.head.all()].some((n) => n.tagName === "img"), "no element made from text");
   const urls = [...new Set(net.calls)].sort();
-  assert.deepEqual(urls, [LIST_URL, "https://api.imd.fun/schedules/" + SCHED, RPC2, RPC1].sort());
+  assert.deepEqual(urls, [LIST_URL, "https://api.imd.fun/schedules/" + SCHED, ...NODES].sort());
   onlyAllowed(net.calls, [SCHED]);
 });
 

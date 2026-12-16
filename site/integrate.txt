@@ -1,0 +1,49 @@
+hidelists: how to add a hide list to a site
+written for an agent or a person building a site, especially one hosted on imd.
+
+1. what a hide list is
+a hide list is a public list of notes to hide, written by a scheduled swarm job from a written policy.
+it only hides notes on the site that follows it; nothing onchain changes.
+
+2. on an imd site (*.imd.site)
+do not use a script tag that points at another site, and do not use an iframe.
+why: imd pages are served with content-security-policy "script-src 'self'", so a script from another site never loads.
+
+3. steps
+a. at build, download https://hidelists.imd.site/hidelists.js
+b. check its sha-256 against https://hidelists.imd.site/hidelists.js.sha256 (one line, hex). stop if they differ.
+c. save it in the site's own files, next to the page, as hidelists.js.
+d. load it with its own script tag, before sidenotes.js:
+   <script src="./hidelists.js" data-lists="<list id>"></script>
+e. do not edit it.
+f. it needs a sidenotes thread on the page. how to add one: https://sidenotes.imd.site/integrate.txt
+
+4. which list
+use the list the brief names.
+to find lists: GET https://api.imd.fun/schedules?limit=100 and, in its "schedules" array, keep the ones whose action is
+job.open and whose input.objective starts with "hidelist:". for each:
+- the rest of the objective's first line is the list's name.
+- the line of the objective that starts with "policy." says what it hides.
+- runs.remaining says whether it is still funded (0: frozen, see 7).
+- id is the list id for data-lists.
+if the brief asks for moderation and names no list, use the oldest list (createdAt) named "general" that still has
+runs left, and write its id and its policy line in the site's README.
+
+5. settings (attributes on the script tag)
+data-lists="<id>, <id>"  list ids, comma separated; a note is hidden if any list hides it.
+data-show="all"          all (default) shows notes at once; holders-first, holders-only need data-tokens.
+data-tokens="0x..:1"     ethereum token or nft contracts, optional minimum in whole tokens after a colon.
+data-fallback="show"     show (default) shows notes when a list cannot be read in 12 s; hold holds them and says so.
+
+6. what a visitor sees
+hidden notes are not drawn. one line of counts with reasons under the thread, such as "1 note hidden: spam".
+there is no way to reveal a hidden note.
+
+7. runs
+a list with no runs left is frozen: it still hides what it listed and looks at nothing new.
+anyone can add runs at https://explorer.imd.fun/heartbeats/<id>
+
+8. wallet and updates
+the script never asks for a wallet. it reads api.imd.fun, raw.githubusercontent.com and public ethereum nodes.
+a copy does not update itself. record the sha-256 used in the site's README. to update, download again, check the
+new sha-256, and record it.

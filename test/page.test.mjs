@@ -73,8 +73,8 @@ test("only an author's own hide removes a note before filtering", async () => {
 });
 
 const library = readFileSync(new URL("../site/hidelists.js", import.meta.url), "utf8");
-const primary = "https://ethereum-rpc.publicnode.com";
-const fallback = "https://eth.drpc.org";
+const primary = "https://rpc.mevblocker.io";
+const fallback = "https://rpc.flashbots.net";
 const contract = target.split(":")[2];
 const hash = "0x1f8585e42b6b597b0c8ebe77dd71e5418e69d35d16656f7983947ff241a84001";
 const topic = "0x94d608d7839641065dab138f6f1de153b120f8e2ab086f1b58f7a91c50e0197c";
@@ -130,11 +130,12 @@ test("fallback logs must still point to a strictly earlier block", async () => {
 });
 
 for (const failure of ["empty", "unavailable"]) {
-  test(`both providers ${failure} at prevBlock leave no partial notes`, async () => {
+  test(`every node ${failure} at prevBlock leaves no partial notes`, async () => {
     const reply = () => failure === "empty" ? [] : new Error("offline");
-    const page = await readThread(11, [[log(4, 1, 0, 0, 10, "partial")], reply(), reply()]);
+    const page = await readThread(11, [[log(4, 1, 0, 0, 10, "partial")], reply(), reply(), reply(), reply()]);
     assert.deepEqual(page.calls, [
-      targetCall, logsCall(primary, "0xb"), logsCall(primary, "0xa"), logsCall(fallback, "0xa")
+      targetCall, logsCall(primary, "0xb"), logsCall(primary, "0xa"), logsCall(fallback, "0xa"),
+      logsCall("https://ethereum-rpc.publicnode.com", "0xa"), logsCall("https://eth.drpc.org", "0xa")
     ]);
     assert.deepEqual(page.drawn, []);
     assert.equal(page.counts, "Could not read the thread. Reload to try again.");

@@ -57,7 +57,7 @@ function load(attrs, opt = {}) {
       const s = (opt.schedules || {})[url.slice(30)];
       return s ? json(s) : json(null, false);
     }
-    if (url === "https://ethereum-rpc.publicnode.com" || url === "https://eth.drpc.org") {
+    if (["https://rpc.mevblocker.io", "https://rpc.flashbots.net", "https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"].includes(url)) {
       const { method, params } = JSON.parse(init.body);
       assert.equal(method, "eth_call", "only eth_call reaches the RPC");
       const { to, data } = params[0];
@@ -209,8 +209,10 @@ test("hidelists.js sets text only and never asks a wallet or sends a transaction
   for (const bad of ["innerHTML", "outerHTML", "insertAdjacentHTML", "eth_requestAccounts", "eth_sendTransaction", "ethereum.request", "localStorage", "sendBeacon", "import("])
     assert.ok(!SRC.includes(bad), bad);
   const hosts = [...SRC.matchAll(/https:\/\/([a-z0-9.-]+)/g)].map((m) => m[1]).filter((h, i, a) => a.indexOf(h) === i);
-  assert.deepEqual(hosts.sort(), ["api.imd.fun", "eth.drpc.org", "ethereum-rpc.publicnode.com", "explorer.imd.fun", "raw.githubusercontent.com"]);
+  assert.deepEqual(hosts.sort(), ["api.imd.fun", "eth.drpc.org", "ethereum-rpc.publicnode.com", "explorer.imd.fun", "raw.githubusercontent.com", "rpc.flashbots.net", "rpc.mevblocker.io"]);
 });
 
 // Heartbeat lists and data-fallback (fixture with three runs, one invalid).
 import "./heartbeat.test.mjs";
+// This pass: the served sha-256, the node order and fallover, the builder files and the two tabs.
+import "./builders.test.mjs";

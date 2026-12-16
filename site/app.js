@@ -7,9 +7,11 @@
   var API = "https://api.imd.fun/schedules";
   var EXPLORER = "https://explorer.imd.fun/heartbeats/";
   var SITE_SCRIPT = "https://hidelists.imd.site/hidelists.js";
+  var SITE = "https://hidelists.imd.site/";
+  var SIDENOTES_SITE = "https://sidenotes.imd.site";
   var IMD_TOKEN = "0xD34a99Bc0f67aE1bbd63C660e6d0b0dd03E263B7:1";
   var CONTRACT = "0x6225e2eacdf209fa4c28c14e645135176b805898";
-  var RPCS = ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"];
+  var RPCS = ["https://rpc.mevblocker.io", "https://rpc.flashbots.net", "https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"];
   var UR = "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe"; // ENS Universal Resolver: reverse(bytes,uint256)
   var ADDR = /^0x[0-9a-f]{40}$/i;
   var STATUS_ORDER = { active: 0, paused: 1 };
@@ -159,6 +161,104 @@
     return attrs.join("\n") + "></script>";
   }
 
+  // ---- "building on imd": the text for a builder's brief ----
+  // imd sites are served with script-src 'self', so a script from another site never loads there; the
+  // brief asks for a copy in the site's own files. lists: [{id, name}]. Non-default choices are added
+  // as attributes after data-lists; with the defaults the text is exactly the requested one.
+  function quoteNames(lists) {
+    var q = lists.map(function (l) { return '"' + l.name + '"'; });
+    return q.length < 2 ? q.join("") : q.slice(0, -1).join(", ") + " and " + q[q.length - 1];
+  }
+  function extraAttrs(show, fallback) {
+    var a = "";
+    if (show !== "all") a += ' data-tokens="' + IMD_TOKEN + '" data-show="' + show + '"';
+    if (fallback === "hold") a += ' data-fallback="hold"';
+    return a;
+  }
+  function imdBrief(lists, show, fallback) {
+    var ids = lists.map(function (l) { return l.id; }).join(", ");
+    return "add moderation with the hide " + (lists.length > 1 ? "lists " : "list ") + quoteNames(lists) + ": copy " + SITE_SCRIPT +
+      " into this site's own files at build, check its sha-256 against " + SITE_SCRIPT + ".sha256, and load it from ./hidelists.js with data-lists=\"" +
+      ids + "\"" + extraAttrs(show || "all", fallback || "show") + "." + (lists.length > 1 ? " a note is hidden if any of these lists hides it." : "") +
+      " it filters the sidenotes thread on the page. imd sites cannot load scripts from other sites. full steps: " + SITE + "integrate.txt";
+  }
+  // ---- "any other site": the two sidenotes lines, then this list's line ----
+  function otherLines(ids, show, fallback) {
+    return [
+      '<script src="' + SIDENOTES_SITE + '/sidenotes.js" defer></script>',
+      '<div data-sidenotes="https://name.imd.site"></div>',
+      scriptLine(ids.join(", "), show || "all", fallback || "show").replace(/\n\s+/g, " "),
+    ];
+  }
+
+  // ---- the two tabs: "building on imd" (selected first) and "any other site" ----
+  // Every tab group on the page follows the same choice: picking a tab in one picks it in all.
+  var mode = "imd", tabGroups = [], tabUid = 0;
+  function setMode(m) { mode = m; tabGroups.forEach(function (g) { g.set(m); }); }
+  // host gets the tabs. get() returns {imd: text, lines: [three lines]}. otherNote is the line under
+  // the three lines. Returns {paint, focus}.
+  function useTabs(host, label, get, otherNote) {
+    var k = "tabs-" + (++tabUid), box = el("div", "tabs");
+    var list = el("div", "tablist"); list.setAttribute("role", "tablist"); list.setAttribute("aria-label", label);
+    box.appendChild(list);
+    var MODES = [["imd", "Building on IMD"], ["other", "Any other site"]], tabs = {}, panes = {}, codes = {};
+    MODES.forEach(function (m) {
+      var t = el("button", "tab", m[1]); t.type = "button"; t.id = k + "-" + m[0];
+      t.setAttribute("role", "tab"); t.setAttribute("aria-controls", k + "-" + m[0] + "-p");
+      t.addEventListener("click", function () { setMode(m[0]); });
+      t.addEventListener("keydown", function (e) {
+        var i = MODES.findIndex(function (x) { return x[0] === m[0]; }), n = -1;
+        if (e.key === "ArrowRight" || e.key === "ArrowDown") n = (i + 1) % MODES.length;
+        else if (e.key === "ArrowLeft" || e.key === "ArrowUp") n = (i + MODES.length - 1) % MODES.length;
+        else if (e.key === "Home") n = 0;
+        else if (e.key === "End") n = MODES.length - 1;
+        if (n < 0) return;
+        e.preventDefault(); setMode(MODES[n][0]); tabs[MODES[n][0]].focus();
+      });
+      list.appendChild(t); tabs[m[0]] = t;
+      var p = el("div", "tabpanel"); p.id = k + "-" + m[0] + "-p";
+      p.setAttribute("role", "tabpanel"); p.setAttribute("aria-labelledby", t.id);
+      var pre = el("pre"), code = el("code"); pre.appendChild(code); p.appendChild(pre); codes[m[0]] = code;
+      var actions = el("div", "row-actions");
+      var cbtn = el("button", null, "Copy"); cbtn.type = "button";
+      cbtn.setAttribute("aria-label", m[0] === "imd" ? "Copy the text for your brief" : "Copy the three lines");
+      var cstat = el("span", "ok"); cstat.setAttribute("role", "status");
+      cbtn.addEventListener("click", function () { copy(code.textContent, cstat, null); });
+      actions.appendChild(cbtn); actions.appendChild(cstat); p.appendChild(actions);
+      if (m[0] === "imd") {
+        var sn = el("p", "note");
+        sn.appendChild(doc.createTextNode("No comments on the site yet? "));
+        var a = el("a", null, "sidenotes ↗"); a.href = SIDENOTES_SITE; a.target = "_blank"; a.rel = "noopener";
+        sn.appendChild(a);
+        sn.appendChild(doc.createTextNode(" has the same kind of text for adding the thread."));
+        p.appendChild(sn);
+      } else p.appendChild(el("p", "note", otherNote));
+      box.appendChild(p); panes[m[0]] = p;
+    });
+    host.appendChild(box);
+    function set(m) {
+      MODES.forEach(function (x) {
+        var on = x[0] === m;
+        tabs[x[0]].setAttribute("aria-selected", String(on));
+        tabs[x[0]].tabIndex = on ? 0 : -1;
+        panes[x[0]].hidden = !on;
+      });
+    }
+    function paint() {
+      var v = get();
+      codes.imd.textContent = v.imd;
+      codes.other.textContent = "";
+      v.lines.forEach(function (l, i) {
+        if (i) codes.other.appendChild(doc.createTextNode("\n"));
+        codes.other.appendChild(el("span", i === v.lines.length - 1 ? "mine" : null, l));
+      });
+    }
+    set(mode); paint();
+    var g = { set: set, paint: paint, focus: function () { tabs[mode].focus(); } };
+    tabGroups.push(g);
+    return g;
+  }
+
   // ---- copy with a fallback to selecting the text ----
   function copy(text, statusEl, selectEl) {
     function done(msg) { statusEl.textContent = ""; G.setTimeout(function () { statusEl.textContent = msg; }, 30); }
@@ -169,7 +269,7 @@
     });
   }
 
-  // ---- ENS names, read through the two public RPCs, answer verified by the Universal Resolver ----
+  // ---- ENS names, read through the public Ethereum nodes in order, answer verified by the Universal Resolver ----
   var names = {};
   function ensName(addr) {
     addr = addr.toLowerCase();
@@ -303,7 +403,7 @@
       btn.setAttribute("aria-expanded", String(open));
       btn.textContent = open ? "Close" : "Use this list";
       if (open && !panel) panel = buildUse(td, s, info, read, warn);
-      if (open) { var first = td.querySelector("pre"); if (first) first.focus(); }
+      if (open) panel.focus();
     });
     return {
       tr: tr, use: use, pick: pick, info: info,
@@ -334,16 +434,12 @@
     var warn = el("p", "copycat", COPYCAT + ": check the started date and who started it before you use it.");
     warn.hidden = rowWarn.hidden; td.appendChild(warn);
     var ol = el("ol");
-    // 1. the line
-    var li1 = el("li"); li1.appendChild(el("strong", null, "Add this line to your page, before sidenotes.js."));
-    var pre = el("pre"); pre.tabIndex = -1; var code = el("code"); pre.appendChild(code); li1.appendChild(pre);
-    var actions = el("div", "row-actions");
-    var cbtn = el("button", null, "Copy line"); cbtn.type = "button";
-    var cstat = el("span", "ok"); cstat.setAttribute("role", "status");
-    actions.appendChild(cbtn); actions.appendChild(cstat); li1.appendChild(actions);
-    function paint() { code.textContent = scriptLine(info.id, show, fallback); }
-    cbtn.addEventListener("click", function () { copy(code.textContent, cstat, null); });
-    paint();
+    // 1. how to add it: two tabs, "building on imd" first
+    var li1 = el("li"); li1.appendChild(el("strong", null, "Add it to your site."));
+    var tabs = useTabs(li1, "Where your site is built", function () {
+      return { imd: imdBrief([{ id: info.id, name: info.name }], show, fallback), lines: otherLines([info.id], show, fallback) };
+    }, "The first two lines are sidenotes. The third turns this list on. Already have sidenotes? Copy only the third.");
+    function paint() { tabs.paint(); }
     ol.appendChild(li1);
     // 2. choices
     var li2 = el("li"); li2.appendChild(el("strong", null, "Choose how your site uses it."));
@@ -386,7 +482,7 @@
     reports(read);
     ol.appendChild(li3);
     td.appendChild(ol);
-    return { reports: reports, copycat: function (on) { warn.hidden = !on; } };
+    return { reports: reports, copycat: function (on) { warn.hidden = !on; }, focus: tabs.focus };
   }
 
   // The table is read from the collection when the page opens and again when the visitor comes
@@ -414,14 +510,18 @@
   }
   // Following several lists: with two or more ticked, one line above the table holds the script
   // line with their ids, in table order.
+  var selected = [], selTabs = null;
   function paintSelection() {
-    var ids = [];
-    doc.querySelectorAll("#lists-body tr.list .pick input:checked").forEach(function (i) { ids.push(i.value); });
+    selected = [];
+    doc.querySelectorAll("#lists-body tr.list .pick input:checked").forEach(function (i) {
+      var row = shown[i.value];
+      selected.push({ id: i.value, name: row ? row.info.name : i.value });
+    });
     var box = $("selection");
-    box.hidden = ids.length < 2;
-    if (ids.length < 2) return;
-    $("sel-count").textContent = ids.length + " lists selected";
-    $("sel-line").textContent = '<script src="' + SITE_SCRIPT + '" data-lists="' + ids.join(", ") + '"></script>';
+    box.hidden = selected.length < 2;
+    if (selected.length < 2) return;
+    $("sel-count").textContent = selected.length + " lists selected";
+    if (selTabs) selTabs.paint();
   }
   function loadLists() {
     if (reading) return reading;
@@ -493,7 +593,9 @@
 
   // ---- create form ----
   function initSelection() {
-    $("sel-copy").addEventListener("click", function () { copy($("sel-line").textContent, $("sel-status"), null); });
+    selTabs = useTabs($("sel-tabs"), "Where your site is built", function () {
+      return { imd: imdBrief(selected, "all", "show"), lines: otherLines(selected.map(function (l) { return l.id; }), "all", "show") };
+    }, "The first two lines are sidenotes. The third turns these lists on. Already have sidenotes? Copy only the third.");
   }
   function initCreate() {
     var name = $("list-name"), policy = $("list-policy"), out = $("list-brief"), err = $("list-name-err");
@@ -513,7 +615,7 @@
     paint();
   }
 
-  G.hidelistsPage = { brief: brief, scriptLine: scriptLine, cadence: cadence, ago: ago, timed: timed,
+  G.hidelistsPage = { brief: brief, scriptLine: scriptLine, imdBrief: imdBrief, otherLines: otherLines, cadence: cadence, ago: ago, timed: timed,
     cadenceLine: cadenceLine, runLine: runLine, startedLine: startedLine, firstSentence: firstSentence };
   if (doc && doc.getElementById && $("lists-body")) { initCreate(); initSelection(); loadLists(); watchReturn(); }
 })(globalThis);
