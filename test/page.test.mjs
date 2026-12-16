@@ -159,7 +159,7 @@ async function example(targets, schedule) {
     AbortSignal, TextDecoder,
     document: {
       currentScript: { getAttribute: name => name === "data-lists" ? "lists/example.json" : null },
-      getElementById: id => nodes[id], createElement: tag => ({ tag })
+      getElementById: id => nodes[id], createElement: tag => ({ tag }), createTextNode: t => ({ tag: "#text", textContent: t })
     },
     async fetch(url, opts) {
       requests.push(url);
@@ -181,10 +181,11 @@ async function example(targets, schedule) {
 test("standalone reader shows the scheduled list link", async () => {
   const id = "0b6f2c1e-6a5d-4c8e-9f3a-2d1b7c4e5f60";
   const page = await example(["0x" + word(0).repeat(3)], id);
-  assert.equal(page.runs.length, 1);
-  assert.equal(page.runs[0].tag, "a");
-  assert.equal(page.runs[0].textContent, "hidelists example: 5 runs left");
-  assert.equal(page.runs[0].href, "https://explorer.imd.fun/heartbeats/" + id);
+  assert.equal(page.runs.length, 2);
+  assert.deepEqual(page.runs[0], { tag: "#text", textContent: "hidelists example: " }, "the name is plain text");
+  assert.equal(page.runs[1].tag, "a");
+  assert.equal(page.runs[1].textContent, "5 runs left");
+  assert.equal(page.runs[1].href, "https://explorer.imd.fun/heartbeats/" + id);
   assert.equal(page.requests.filter(u => u.startsWith("https://api.imd.fun/")).length, 1);
 });
 

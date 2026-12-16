@@ -125,6 +125,8 @@ npm run typecheck            # tsc --noEmit
 npm test                     # 47 interaction tests (no network)
 node --test test/*.test.mjs  # the goal's suite, 49 tests (no network)
 npx playwright install chromium-headless-shell && npm run test:browser   # browser check; add --executable <chromium>, --rpc <mainnet url>
+node tests/review.mjs          # round-5 review checks in Chromium, all calls answered locally
+node tests/csp.mjs             # the strict-CSP fixture page
 ```
 
 To change the site, edit `site/`, run `npm run build`, and commit `site/` and `dist/` together. The publisher
@@ -144,6 +146,10 @@ Details in `VALIDATION.md`. Results of this pass, on the final source:
 | `tests/browser.mjs` (Playwright headless shell 1259, full run with stall cases) | 128 passed, 2 failed. Both failures are the live public RPCs refusing this machine (`ethereum-rpc.publicnode.com` 403, `eth.drpc.org` 429): "no console errors" at 390 and the stalled-list example thread, which needs those RPCs. All of this pass's checks passed at 1280 and 390 |
 | design probe `taste.mjs` (live data) | 16 of 16 passed |
 
+Review round 5 (2026-12-16, final source): build passed, typecheck 0 errors, `npm test` 58/58, `test/*.test.mjs` 49/49,
+`tests/review.mjs` 12/12 (8 fail on the previous build), `tests/csp.mjs` all passed, `tests/browser.mjs --skip-stall` all
+passed, `taste.mjs` 16/16. Details in `VALIDATION.md`.
+
 ## Omissions and limits
 
 - **Live lists.** On 2026-12-15 `api.imd.fun` lists two hidelist heartbeats ("general" and the frozen "trial"); the design
@@ -154,7 +160,7 @@ Details in `VALIDATION.md`. Results of this pass, on the final source:
   text about each run reading "the last day of notes" was not in this pass's list and is unchanged.
 - **"Unfinished" means no manifest yet.** The script does not ask `api.imd.fun/jobs` for job status. A run whose
   manifest is missing is skipped.
-- **Copy uses the Clipboard API.** Where that is refused, the page selects the brief and asks the user to copy it by hand.
+- **Copy uses the Clipboard API.** Where that is refused, the page focuses the text (the brief field, or the code block in either tab), selects exactly it and says “Text selected. Copy it with your keyboard.”
 - **Holder choices** put the IMD token (`0xD34a…63B7:1`) in `data-tokens` as an example. The panel says to replace it.
 - **A new list appears by itself** after the visitor returns to the page: the table is read again on return (visibility,
   focus), and every 10 s for 30 minutes after "Open IMD's report form" is clicked, while the page is visible. It shows up

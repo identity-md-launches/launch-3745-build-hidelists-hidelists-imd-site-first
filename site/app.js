@@ -223,7 +223,8 @@
       var cbtn = el("button", null, "Copy"); cbtn.type = "button";
       cbtn.setAttribute("aria-label", m[0] === "imd" ? "Copy the text for your brief" : "Copy the three lines");
       var cstat = el("span", "ok"); cstat.setAttribute("role", "status");
-      cbtn.addEventListener("click", function () { copy(code.textContent, cstat, null); });
+      pre.tabIndex = -1; // focusable from script, so a refused copy can select the text for the keyboard
+      cbtn.addEventListener("click", function () { copy(code.textContent, cstat, code); });
       actions.appendChild(cbtn); actions.appendChild(cstat); p.appendChild(actions);
       if (m[0] === "imd") {
         var sn = el("p", "note");
@@ -264,8 +265,18 @@
     function done(msg) { statusEl.textContent = ""; G.setTimeout(function () { statusEl.textContent = msg; }, 30); }
     var p = G.navigator && G.navigator.clipboard && G.navigator.clipboard.writeText ? G.navigator.clipboard.writeText(text) : Promise.reject();
     p.then(function () { done("Copied."); }, function () {
-      if (selectEl && selectEl.select) { selectEl.focus(); selectEl.select(); }
-      done("Select and copy it by hand.");
+      // Clipboard refused: put focus on the text and select exactly it, so the system copy
+      // shortcut takes it. A textarea selects itself; a code block is selected with a Range.
+      try {
+        if (selectEl && selectEl.select) { selectEl.focus(); selectEl.select(); }
+        else if (selectEl) {
+          var box = selectEl.closest ? selectEl.closest("pre") || selectEl : selectEl;
+          if (box.focus) box.focus({ preventScroll: true });
+          var sel = G.getSelection && G.getSelection();
+          if (sel && doc.createRange) { var r = doc.createRange(); r.selectNodeContents(selectEl); sel.removeAllRanges(); sel.addRange(r); }
+        }
+      } catch (e) { /* the message below still says what to do */ }
+      done(selectEl ? "Text selected. Copy it with your keyboard." : "Select and copy it by hand.");
     });
   }
 
@@ -280,7 +291,14 @@
         try {
           var j = await timed(RPCS[i], { method: "POST", headers: { "content-type": "application/json" },
             body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: UR, data: data }, "latest"] }) }, 12000);
-          if (!j || j.error) return ""; // a revert means no primary name
+          if (!j || typeof j !== "object") continue; // no answer: next RPC
+          if (j.error) {
+            // A revert means no primary name. Any other JSON-RPC error (rate limit, archive
+            // refusal, bad range) is this node refusing: ask the next one at once.
+            var em = j.error && typeof j.error === "object" ? j.error : {};
+            if (em.code === 3 || /revert/i.test(str(em.message))) return "";
+            continue;
+          }
           var hex = str(j.result).slice(2);
           if (hex.length < 192) return "";
           var off = parseInt(hex.slice(0, 64), 16) * 2, len = parseInt(hex.slice(off, off + 64), 16);

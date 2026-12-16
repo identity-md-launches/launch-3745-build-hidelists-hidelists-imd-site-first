@@ -105,7 +105,7 @@ for (const width of [1280, 390, 320]) {
   await panel.locator("[role=tabpanel]:not([hidden])").getByRole("button", { name: "Copy the text for your brief" }).click();
   await page.waitForTimeout(200);
   const copiedBrief = await page.evaluate(() => navigator.clipboard.readText().catch(() => ""));
-  expect(copiedBrief === want || /Select and copy/.test(await panel.locator("[role=tabpanel]:not([hidden]) .ok").textContent() || ""), `${width}: copy the brief text`);
+  expect(copiedBrief === want || /Text selected\. Copy it with your keyboard\./.test(await panel.locator("[role=tabpanel]:not([hidden]) .ok").textContent() || ""), `${width}: copy the brief text`);
   // keyboard: the arrow key moves to "Any other site"
   await imdTab.focus();
   await page.keyboard.press("ArrowRight");
@@ -284,7 +284,7 @@ for (const width of [1280, 390]) {
   await page.waitForTimeout(200);
   const copied = await page.evaluate(() => navigator.clipboard.readText().catch(() => ""));
   const selStatus = await sel.locator("[role=tabpanel]:not([hidden]) .ok").textContent();
-  expect(copied === await selCode.textContent() || /Select and copy/.test(selStatus || ""), `${width}: copy: "${selStatus}"`);
+  expect(copied === await selCode.textContent() || /Text selected\. Copy it with your keyboard\./.test(selStatus || ""), `${width}: copy: "${selStatus}"`);
   await sel.getByRole("tab", { name: "Building on IMD" }).click();
   if (width === 1280) await page.screenshot({ path: join(out, "job-1280.png"), fullPage: false });
   // the stacked card at 390: name, policy, schedule, runs with bar and add runs, started by, hides, use this list

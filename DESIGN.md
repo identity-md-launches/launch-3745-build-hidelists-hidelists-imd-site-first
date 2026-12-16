@@ -82,6 +82,11 @@ buttons and inputs, and 2px for the bar.
   button reads **Close** in accent text on `--tint` (on `--paper` while hovered), never paper text on tint.
 - **Code / thread blocks**: tint background with a 3px tint-edge left border. Pre wraps (`pre-wrap`).
 - **Focus**: a 2px accent outline at 2px offset on every focusable element (`:focus-visible`).
+- **Copy fallback**: every Copy button uses the Clipboard API. If it is refused, the text gets focus and is selected for the
+  keyboard: the brief text area by `select()`, a tab panel's code block (`pre`, `tabIndex = -1`, so it shows the focus ring)
+  by a Range around its `code`. The status line says "Text selected. Copy it with your keyboard."
+- **Runs line** (working example, `#runs`): per scheduled list, the list's name and ": " as plain text, then a link whose
+  label is only the count ("27 runs left", or "Runs left unknown") to `explorer.imd.fun/heartbeats/<id>`.
 
 ## Responsive behaviour
 
@@ -97,5 +102,6 @@ buttons and inputs, and 2px for the bar.
 
 ## Content rules
 
-- Text written by strangers (list name, policy, brief) is always set with `textContent`, never as HTML and never as a link.
+- Text written by strangers (list name, policy, brief) is always set with `textContent`, never as HTML and never as a link
+  label; links name an action or a count.
 - No wallet, no transactions, no balances. The page reads api.imd.fun, raw.githubusercontent.com and two public RPCs.

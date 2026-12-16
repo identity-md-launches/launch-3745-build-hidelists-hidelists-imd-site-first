@@ -585,11 +585,13 @@
         host.appendChild(a);
         return;
       }
-      const a = el("a", list.name + ": runs left unknown");
+      // A file list's name is plain text too: only the run count is the link.
+      host.appendChild(doc.createTextNode(list.name + ": "));
+      const a = el("a", "Runs left unknown");
       a.href = HEARTBEATS + list.schedule;
       host.appendChild(a);
       const n = await runsLeft(list.schedule);
-      if (n !== null) a.textContent = list.name + ": " + runsText(n);
+      if (n !== null) a.textContent = runsText(n);
     }));
   }
   // Hook a thread element that sidenotes.js has not set up yet: sidenotes.js 1.1 runs

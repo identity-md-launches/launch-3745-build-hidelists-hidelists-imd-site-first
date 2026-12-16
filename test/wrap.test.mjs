@@ -303,7 +303,8 @@ test("a list name or note text holding <img onerror> stays text; the only addres
   await until(() => p.box() && p.box().all().some((n) => n.tagName === "a") && p.counts() === "1 note hidden: spam", "runs line");
   assert.deepEqual(p.texts(), [evil + " note"]);
   const a = p.box().all().find((n) => n.tagName === "a");
-  assert.equal(a.textContent, evil + "Mods: 7 runs left");
+  assert.equal(a.textContent, "7 runs left", "only the run count is the link");
+  assert.ok(p.box().textContent.includes(evil + "Mods: 7 runs left"), "the name is plain text beside the link");
   assert.equal(a.href, "https://explorer.imd.fun/heartbeats/" + SCHED);
   assert.ok(![...p.doc.body.all(), ...p.doc.head.all()].some((n) => n.tagName === "img"), "no element made from text");
   const urls = [...new Set(net.calls)].sort();

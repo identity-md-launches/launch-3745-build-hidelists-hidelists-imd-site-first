@@ -218,6 +218,37 @@ domains were rechecked only for the changed behaviour. Writing: the existing sta
 except the README and VALIDATION text. UI: the open panel and form state survive a refresh. Accessibility: rows are
 inserted, never re-created, so focus is not lost.
 
+## Review round 5 (reopened findings, 2026-12-16)
+
+The previous attempt was rejected as `clone_failed` ("No space left on device" on the verifier's disk while cloning); that
+was not a defect in the work, and this tree is the last accepted one. Each finding below was reproduced first with the new
+`tests/review.mjs` (Chromium headless shell, all calls answered locally, 390×844 and 1280×844): run against the previously
+accepted `dist/app.js` and `dist/hidelists.js` it failed 8 checks (all three findings); on the new build all 12 pass.
+
+| Finding | Where | Fix | Proof |
+| --- | --- | --- | --- |
+| A JSON-RPC refusal stops the owner (ENS) lookup (high) | `site/app.js:295` `ensName` | A JSON-RPC error now sends the call to the next node at once. Only a revert (`code` 3 or a message containing "revert") still means "no primary name" and ends the lookup, so a name-less owner does not cost four calls. A missing or non-object reply also moves on. | MEV Blocker answers HTTP 200 `{"error":{"code":-32005,"message":"rate limit"}}`, Flashbots an ABI-encoded `vitalik.eth`: "Started by" shows vitalik.eth after ~100 ms, nodes asked `[mevblocker, flashbots]`. A revert from MEV Blocker: "0xd8da…6045", one node asked. |
+| A scheduled file list's name is inside the link (high) | `site/hidelists.js:588` `drawRuns` | Same as the heartbeat branch: the name and ": " are a text node, the link's label is only "N runs left" / "Runs left unknown". | `/lists/example.json` served with name "Quiet notes" and schedule `5f1c2a3b-…`, runs.remaining 27: `#runs` children are `#text "Quiet notes: "` then `A "27 runs left"` to `explorer.imd.fun/heartbeats/5f1c2a3b-…`. The four VM tests that asserted the old label (`test/hidelists.test.mjs`, `test/page.test.mjs`, `test/wrap.test.mjs`, `tests/hidelists.test.mjs`) now assert the text node and the count label, including for a `<b>Mods</b>` / `<img onerror>` name. |
+| Refused copy leaves keyboard users nothing selected (medium) | `site/app.js:226`, `:264` `copy` | The code block's `pre` gets `tabIndex = -1`. On a refused `clipboard.writeText` the handler focuses the active `pre` (the existing `:focus-visible` ring shows) and selects exactly its `code` with a Range; the brief textarea still uses `select()`. Status: "Text selected. Copy it with your keyboard." | `navigator.clipboard.writeText` rejects with `NotAllowedError`; Tab to Copy, Enter: in both tabs `getSelection()` equals the code text, `document.activeElement` is the `pre`, the third line keeps its `.mine` highlight. |
+
+Commands on the final source (Node 24.21, Playwright 1.66):
+
+| Command | Result |
+| --- | --- |
+| `npm run build` | passed; `dist/hidelists.js.sha256` = `sha256sum dist/hidelists.js` (`f2f6120c…1827`) |
+| `npm run typecheck` | passed, 0 errors |
+| `npm test` | 58 of 58 |
+| `node --test test/*.test.mjs` | 49 of 49 |
+| `node --test tests/builders.test.mjs tests/heartbeat.test.mjs` | 11 of 11, 35 of 35 |
+| `node tests/review.mjs --executable <headless shell>` | 12 of 12 (8 fail on the previous build) |
+| `node tests/csp.mjs --executable <headless shell>` | all passed (CSP fixture loads ./sidenotes.js and ./hidelists.js, hides the listed note, no violations) |
+| `node tests/browser.mjs --rpc <mainnet endpoint> --skip-stall` | all passed at 1280, 390 and 320 |
+| `taste.mjs --out test/scratch/taste` | 16 of 16 passed (render, layout, targets, contrast, casing, tracking, eyebrows, type-sizes, type-faces, glyphs, slogans, repetition, copy-budget, chrome, motion, share) |
+
+Better Interface, for the changed behaviour only: accessibility (the refused-copy path is now keyboard-complete; focus moves
+to the text it selected and the status line announces it), writing (one new status line, imperative and plain), UI (names stay
+text, links name an action). Layout, typography and colors did not change. Not done: screen reader, WebKit/Firefox, devices.
+
 ## Completion
 
 Complete for the stated scope, with these limits:

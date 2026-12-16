@@ -215,7 +215,8 @@ test("wrapped thread: draws only shown notes, writes the counts line and runs le
   assert.equal(root.childNodes.indexOf(box), root.childNodes.indexOf(t.paging) - 1);
   assert.equal(box.childNodes[0].textContent, "1 note hidden: spam; 1 waiting for review");
   const a = box.all().find((n) => n.tagName === "a");
-  assert.equal(a.textContent, "<img src=x onerror=alert(1)>Mods: 42 runs left");
+  assert.equal(a.textContent, "42 runs left", "only the run count is the link");
+  assert.ok(box.textContent.includes("<img src=x onerror=alert(1)>Mods: 42 runs left"), "the name is plain text beside the link");
   assert.equal(a.href, "https://explorer.imd.fun/heartbeats/" + SCHED);
   assert.ok(!doc.body.all().some((n) => n.tagName === "img"), "no element made from list text");
   // only the lists, the schedule status: no RPC needed without data-tokens
@@ -343,17 +344,21 @@ async function runsLink(body) {
   assert.equal(as[0].href, "https://explorer.imd.fun/heartbeats/" + SCHED);
   assert.equal(as[0].childNodes.length, 0, "plain text only");
   assert.ok(!doc.body.all().some((n) => n.tagName === "b"));
-  return as[0].textContent;
+  // The list's name is a plain text node beside the link; only the run count is the link's label.
+  const host = [box, ...box.all()].find((n) => n.childNodes && n.childNodes.includes(as[0]));
+  const before = host.childNodes[host.childNodes.indexOf(as[0]) - 1];
+  assert.equal(before && before.tagName, "#text", "the name is a text node beside the link");
+  return before.textContent + "|" + as[0].textContent;
 }
 test("scheduled list: missing, null or invalid runs.remaining shows unknown", async () => {
   const bodies = [{}, { runs: null }, { runs: {} }, { runs: { remaining: null } }, { runs: { remaining: "5" } }, { runs: { remaining: -1 } },
     { runs: { remaining: 2.5 } }, { runs: { remaining: true } }, { runs: { remaining: "" } }, { runs: { remaining: 1e300 } }, null, "7"];
-  for (const b of bodies) assert.equal(await runsLink(b), "<b>Mods</b>: runs left unknown", JSON.stringify(b));
+  for (const b of bodies) assert.equal(await runsLink(b), "<b>Mods</b>: |Runs left unknown", JSON.stringify(b));
 });
 test("scheduled list: 0, 1 and larger counts keep their labels", async () => {
-  assert.equal(await runsLink({ runs: { remaining: 0 } }), "<b>Mods</b>: 0 runs left");
-  assert.equal(await runsLink({ runs: { remaining: 1 } }), "<b>Mods</b>: 1 run left");
-  assert.equal(await runsLink({ runs: { remaining: 250 } }), "<b>Mods</b>: 250 runs left");
+  assert.equal(await runsLink({ runs: { remaining: 0 } }), "<b>Mods</b>: |0 runs left");
+  assert.equal(await runsLink({ runs: { remaining: 1 } }), "<b>Mods</b>: |1 run left");
+  assert.equal(await runsLink({ runs: { remaining: 250 } }), "<b>Mods</b>: |250 runs left");
 });
 
 test("an Ethereum event cannot borrow the Sidenotes review", async () => {

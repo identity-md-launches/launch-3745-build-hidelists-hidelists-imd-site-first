@@ -190,8 +190,11 @@ test("sidenotes.js threads: hidden notes are not drawn, counts and runs left are
   const box = root.children.find((c) => c.className === "hl-line");
   assert.ok(box, "a counts line is inserted in the thread");
   assert.equal(box.children[0].textContent, "1 note hidden: spam");
-  const link = box.children[1].children[0];
-  assert.equal(link.textContent, "hidelists example: 7 runs left");
+  const runsHost = box.children[1];
+  assert.equal(runsHost.children[0].tag, "#text", "the name is a text node, not inside the link");
+  assert.equal(runsHost.children[0].textContent, "hidelists example: ");
+  const link = runsHost.children[1];
+  assert.equal(link.textContent, "7 runs left", "only the run count is the link");
   assert.equal(link.href, `https://explorer.imd.fun/heartbeats/${SCHED}`);
   assert.ok(calls.every((u) => u === "lists/example.json" || u === `https://api.imd.fun/schedules/${SCHED}`), calls.join());
   assert.equal(typeof api.check, "function");
